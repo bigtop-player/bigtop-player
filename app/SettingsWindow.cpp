@@ -4,11 +4,12 @@
 #include "SettingsWindow.h"
 
 #include "AboutPanel.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
 SettingsWindow::SettingsWindow(juce::AudioDeviceManager& devices, ShowSession& session, std::function<void()> onClose)
-    : DocumentWindow("Audio settings", juce::Colours::black, DocumentWindow::closeButton),
+    : DocumentWindow(tr("Audio settings"), juce::Colours::black, DocumentWindow::closeButton),
       session_(session),
       onClose_(std::move(onClose)) {
     session_.setDeviceSettingsOpen(true);

@@ -17,6 +17,7 @@
 
 #include "NumberField.h"
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -58,8 +59,8 @@ private:
 
     ShowSession& session_;
     juce::Label title_;
-    juce::TextButton close_{"Close"};
-    juce::TextButton showCheck_{"Show check"};  // the check also runs on its own, so it need not be always visible
+    juce::TextButton close_{tr("Close")};
+    juce::TextButton showCheck_{tr("Show check")};  // the check also runs on its own, so it need not be always visible
     juce::Viewport view_;
     juce::Component content_;
     std::vector<std::unique_ptr<juce::Component>> owned_;

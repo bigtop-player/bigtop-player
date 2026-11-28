@@ -4,6 +4,7 @@
 
 #include "Confirm.h"
 #include "KeepAwake.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -59,7 +60,7 @@ MainComponent::MainComponent(io::AppSettings& settings, juce::AudioDeviceManager
     addChildComponent(pads_);  // shown by resized() whenever no panel covers the slot
     addFadeButton_.onClick = [this] {
         if (const auto id = session_.addFadeStep()) {
-            session_.flash("Fade step added after NEXT");
+            session_.flash(tr("Fade step added after NEXT"));
             openEditor(*id);  // its changes are what a fade step is for (design 6)
         }
         refreshStatus();
@@ -246,7 +247,7 @@ void MainComponent::go() {
             break;
         case GoResult::IgnoredGuard: break;  // a double tap: the first one ran
         case GoResult::MissingFile: {
-            session_.flash("GO refused: step " + label + " has no playable sound file");
+            session_.flash(tr("GO refused: step %1 has no playable sound file").replace("%1", label));
             // A stuck NEXT would stall the show: move it on, so the next GO plays.
             const auto name = "'" + juce::String::fromUTF8(step->name.c_str()) + "'";
             const auto playable = [this](const Step& s) {
@@ -259,24 +260,23 @@ void MainComponent::go() {
                 controller.selectNext(to);
                 session_.stateChanged();
                 session_.alert(AlertKind::MissingFile,
-                               "Step " + juce::String(index + 1) + " " + name +
-                                   juce::String::fromUTF8(" has no playable file \xe2\x80\x93 NEXT moved to step ") +
-                                   juce::String(to + 1));
+                               fill(tr("Step %1 %2 has no playable file \xe2\x80\x93 NEXT moved to step %3"),
+                                    {juce::String(index + 1), name, juce::String(to + 1)}));
             } else {
-                session_.alert(AlertKind::MissingFile, "No playable step after " + name);
+                session_.alert(AlertKind::MissingFile, tr("No playable step after %1").replace("%1", name));
             }
             break;
         }
-        case GoResult::EndOfList: session_.flash("End of the list: select a step to go on"); break;
-        case GoResult::EngineBusy: session_.flash("Engine busy, press again"); break;
-        case GoResult::Paused: session_.flash(juce::String::fromUTF8("Paused \xe2\x80\x93 press Resume")); break;
+        case GoResult::EndOfList: session_.flash(tr("End of the list: select a step to go on")); break;
+        case GoResult::EngineBusy: session_.flash(tr("Engine busy, press again")); break;
+        case GoResult::Paused: session_.flash(tr("Paused \xe2\x80\x93 press Resume")); break;
     }
     refreshStatus();
 }
 
 void MainComponent::fadeOut() {
     if (!session_.isOpen()) return;
-    if (!session_.controller().fadeOutAll()) session_.flash("Engine busy, press again");
+    if (!session_.controller().fadeOutAll()) session_.flash(tr("Engine busy, press again"));
     else if (session_.controller().show().settings.ontimeFollowTransport) session_.ontime().stop();
     refreshStatus();
 }
@@ -287,7 +287,7 @@ void MainComponent::togglePause() {
     auto& controller = session_.controller();
     // The controller's own flag decides the direction, so a double tap cannot send two pauses.
     const bool resuming = controller.paused();
-    if (!(resuming ? controller.resume() : controller.pause())) session_.flash("Engine busy, press again");
+    if (!(resuming ? controller.resume() : controller.pause())) session_.flash(tr("Engine busy, press again"));
     else if (controller.show().settings.ontimeFollowTransport) resuming ? session_.ontime().resume() : session_.ontime().pause();
     refreshStatus();
 }
@@ -348,7 +348,7 @@ void MainComponent::deleteAt(int index) {
     const bool playing = std::any_of(snap.voices, snap.voices + snap.numVoices, [id](const VoiceState& v) { return v.key == id; });
     if (playing && allowed(session_.mode(), Action::Delete)) {
         // Deleting what is heard is easy to do by accident; the sound itself is never cut.
-        confirmAsync(this, "Step is playing. Delete it? The sound plays on.", "Delete", "Cancel", [this, id] {
+        confirmAsync(this, tr("Step is playing. Delete it? The sound plays on."), tr("Delete"), tr("Cancel"), [this, id] {
             const auto& now = session_.controller().show().steps;
             const auto it = std::find_if(now.begin(), now.end(), [id](const Step& s) { return s.id == id; });
             if (it != now.end()) session_.deleteStep(static_cast<int>(it - now.begin()));
@@ -402,7 +402,7 @@ void MainComponent::timerCallback() {
         running_.refresh(snap);
         steps_.refresh(snap);
         // The display follows what the engine reports (not only the controller flag the GO refusal uses).
-        pauseButton_.setButtonText(snap.paused ? "Resume (P)" : "Pause (P)");
+        pauseButton_.setButtonText(snap.paused ? tr("Resume (P)") : tr("Pause (P)"));
         const bool banner = snap.paused && runningView_.isVisible();
         if (banner != pausedBanner_.isVisible()) {
             pausedBanner_.setVisible(banner);
@@ -438,8 +438,12 @@ void MainComponent::openShowCheck() {
 }
 
 bool MainComponent::quitRequested() {
-    if (!session_.isOpen() || session_.mode() != ShowMode::Show) return true;
-    confirmAsync(this, "Quit Bigtop Player during the show?", "Quit", "Cancel", [this] { onQuitConfirmed_(); });
+    // Show mode always asks; any other mode asks while something sounds, since quitting cuts it off.
+    const bool show = session_.isOpen() && session_.mode() == ShowMode::Show;
+    const bool sounding = session_.isOpen() && session_.snapshot().numVoices > 0;
+    if (!show && !sounding) return true;
+    confirmAsync(this, show ? tr("Quit Bigtop Player during the show?") : tr("Sounds are playing. Quit Bigtop Player?"), tr("Quit"),
+                 tr("Cancel"), [this] { onQuitConfirmed_(); });
     return false;
 }
 
@@ -453,7 +457,7 @@ void MainComponent::refreshKeepAwake() {
 void MainComponent::refreshAlert() {
     const auto a = session_.isOpen() ? session_.currentAlert() : std::nullopt;
     if (a) {
-        const auto hint = a->more > 0 ? "+" + juce::String(a->more) + juce::String::fromUTF8(" more \xe2\x80\x93 Show check") : juce::String();
+        const auto hint = a->more > 0 ? tr("+%1 more \xe2\x80\x93 Show check").replace("%1", juce::String(a->more)) : juce::String();
         alertBanner_.show(a->text, hint, a->kind == AlertKind::Ontime || a->kind == AlertKind::Notice);
     }
     if (alertBanner_.isVisible() != a.has_value()) alertBanner_.setVisible(a.has_value());

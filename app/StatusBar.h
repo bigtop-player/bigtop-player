@@ -12,6 +12,7 @@
 #include "bigtop/io/ArtNetSender.h"
 #include "LevelMeter.h"
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -60,12 +61,12 @@ private:
     void layoutMiddle();
 
     juce::Label audio_, artNet_, ontime_, dropouts_, save_, showName_, message_;
-    juce::TextButton clip_{"CLIP"};  // a light that a tap resets, as in a DAW
+    juce::TextButton clip_{tr("CLIP")};  // a light that a tap resets, as in a DAW
     LevelMeter meter_;               // next to CLIP: how close the output is to it
     juce::Rectangle<int> middle_;  // between the Art-Net light and the buttons
     bool notice_ = false, dropoutsShown_ = false, saveError_ = false;
     int dropoutsWidth_ = 0;  // wide enough for the dropouts count and/or the dropped-start text
-    juce::TextButton settings_{"Settings"}, showSettings_{"Show settings"}, shows_{juce::CharPointer_UTF8("Shows\xe2\x80\xa6")};
+    juce::TextButton settings_{tr("Settings")}, showSettings_{tr("Show settings")}, shows_{tr("Shows\xe2\x80\xa6")};
 };
 
 }  // namespace bigtop::app

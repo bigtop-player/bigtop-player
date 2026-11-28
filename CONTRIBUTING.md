@@ -43,9 +43,17 @@ Run `doxygen Doxyfile` from the repo root; the HTML lands in `build/docs/index.h
 ## Code rules
 
 - Every public declaration has a Doxygen comment (`///`, with `@brief`, `@param`, `@return`); non-trivial code has comments that say why, not what. Doxygen warnings fail the build.
+- Every text the app shows goes through `tr("...")` (`app/Language.h`), with `%1`, `%2` for numbers and names. After adding or changing one, run `python tools/update-language.py`: it rewrites `app/lang/en.txt`, and a test fails while the two disagree.
 - A bug fix starts with a test that fails on the old code; the test stays as a guard.
 - Tests, screenshots and docs use invented data only: IP addresses from the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), made-up adapter, show and file names, no real paths or user names. Tests and screenshot runs never send real network packets or open a real audio device.
 - When behaviour or the UI changes, the same pull request updates the README feature list, the pages in `docs/wiki/`, and the screenshots (re-rendered with `--docs-screenshots docs/images`, never edited by hand).
+
+## Translations
+
+The app's texts are in `app/lang/en.txt`, one line per text: `"English" = "English"`.
+A translation is a copy of that file with the right-hand sides translated and its own `language:` and `countries:` lines.
+Keep `%1`, `%2` where they are: the app puts numbers and names there.
+The app only ships English so far; a pull request with a translation is welcome and also needs a way to pick the language.
 
 ## Commits and pull requests
 

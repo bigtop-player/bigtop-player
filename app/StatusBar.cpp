@@ -1,5 +1,6 @@
 // StatusBar.cpp: colours carry the meaning (red = needs attention).
 #include "StatusBar.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -50,7 +51,7 @@ void StatusBar::update(const ShowSession::Status& s, bool showOpen, ShowMode mod
         resized();
     }
     setLabel(ontime_,
-             ontime == OS::Connected ? "Ontime: connected" : ontime == OS::Error ? "Ontime: error" : "Ontime: checking",
+             ontime == OS::Connected ? tr("Ontime: connected") : ontime == OS::Error ? tr("Ontime: error") : tr("Ontime: checking"),
              ontime == OS::Connected ? kOk : ontime == OS::Error ? kBad : kDim);
     ontime_.setTooltip(ontimeError);
     setLabel(audio_, s.audioText, s.audioOk ? kOk : kBad);
@@ -58,7 +59,7 @@ void StatusBar::update(const ShowSession::Status& s, bool showOpen, ShowMode mod
     // that is missing, a failed send) is the tooltip; the colour comes from the state only.
     using State = io::ArtNetStatus::State;
     setLabel(artNet_,
-             artNet.state == State::Sending ? "Art-Net: sending" : artNet.state == State::Error ? "Art-Net: error" : "Art-Net: idle",
+             artNet.state == State::Sending ? tr("Art-Net: sending") : artNet.state == State::Error ? tr("Art-Net: error") : tr("Art-Net: idle"),
              artNet.state == State::Error ? kBad : artNet.state == State::Sending ? kOk : kDim);
     artNet_.setTooltip(artNet.text);
     // CLIP is always there, dim when quiet, so a lit one is noticed.
@@ -66,8 +67,8 @@ void StatusBar::update(const ShowSession::Status& s, bool showOpen, ShowMode mod
     clip_.setColour(juce::TextButton::buttonColourId, s.clip ? kBad : juce::Colours::transparentBlack);
     // Both are red and never covered by a notice; they share one label.
     juce::StringArray problems;
-    if (s.dropouts > 0) problems.add("dropouts: " + juce::String(s.dropouts));
-    if (s.droppedStarts > 0) problems.add("a start or seek was dropped (" + juce::String(s.droppedStarts) + ")");
+    if (s.dropouts > 0) problems.add(tr("dropouts: ") + juce::String(s.dropouts));
+    if (s.droppedStarts > 0) problems.add(tr("a start or seek was dropped (") + juce::String(s.droppedStarts) + ")");
     setLabel(dropouts_, problems.joinIntoString("  "), kBad);
     dropoutsWidth_ = (s.dropouts > 0 ? 120 : 0) + (s.droppedStarts > 0 ? 330 : 0);
     setLabel(save_, s.saveText, s.saveOk ? kOk : kBad);

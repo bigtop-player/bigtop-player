@@ -105,6 +105,12 @@ public:
     /// @brief How often the show's files are checked while a show is open, in ms.
     static constexpr juce::uint32 kFileCheckMs = 10000;
 
+    /// @brief A file check without an answer after this many ms is given up on (a hung disk).
+    static constexpr juce::uint32 kCheckHungMs = 15000;
+
+    /// @brief At most this many check threads at once; more are refused until one answers.
+    static constexpr int kMaxChecksInFlight = 4;
+
     /// @brief Stats each file (exists and size); reads no audio.
     /// @param files The files to look at.
     /// @return One state per file, in order.
@@ -416,13 +422,17 @@ public:
     /// @brief Everything wrong with the show right now, for Show check.
     /// @return One line per problem, in this order: missing or changed files
     ///         ("Step 3 'Intro': file missing", "Pad 2 'Horn': file missing"),
-    ///         failed imports ("Step 5 'Atmo': import failed: <reason>"),
+    ///         a file check that is not answering, failed imports ("Step 5 'Atmo': import failed: <reason>"),
     ///         unfinished imports, then audio, then Art-Net; empty = all clear.
     /// @note Message thread.
     std::vector<juce::String> checkReport() const;
 
     /// @brief Whether a file check is running. @return True from checkFilesNow() until its result arrived.
     bool fileCheckRunning() const noexcept { return checkRunning_; }
+
+    /// @brief Check threads still running, hung ones included.
+    /// @return Started minus finished; any thread may change it.
+    int fileChecksInFlight() const noexcept { return checksInFlight_->load(); }
 
     /// @brief Whether the last file check flagged this file.
     /// @param file Id of the file.
@@ -477,7 +487,9 @@ private:
     void saved(io::SaveResult result);
     void hashed(const std::vector<juce::File>& files, const std::vector<std::string>& hashes, int index);
     void padHashed(const juce::File& file, const std::string& hash, int index);
-    void convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs);
+    // replaceTarget: delete an existing target first, on the import thread (Retry).
+    void convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs,
+                 bool replaceTarget = false);
     void keepOnly(const juce::File& source, const std::string& keepAs);
     void converted(FileId file, const io::ImportResult& result);
     void readPeaksOf(const AudioFile& file);
@@ -530,13 +542,19 @@ private:
     std::vector<AlertEntry> alerts_;  // oldest first
     std::map<FileId, float> importProgress_;  // 0..1 per converting file, from the import thread via callAsync
     int importsTotal_ = 0;                    // files of the running batch; back to 0 when it is done
-    void filesChecked(const std::vector<FileId>& ids, const std::vector<FileState>& states);
+    void filesChecked(int serial, const std::vector<FileId>& ids, const std::vector<FileState>& states);
     juce::String fileUser(FileId file) const;  // "Step 2 'Song A'" or "Pad 3 'Horn'": the first that plays it
     std::function<std::vector<FileState>(const std::vector<juce::File>&)> fakeCheckFiles_;  // Offline only
     std::map<FileId, juce::int64> fileSizes_;  // baseline per file, from the first check that saw it
     std::map<FileId, bool> fileProblems_;  // flagged files; true = size changed, false = missing
     bool checkRunning_ = false;
     juce::uint32 lastCheckMs_ = 0;
+    juce::uint32 checkStartedMs_ = 0;  // uiMs() when the running check started
+    bool checkHung_ = false;  // a check was given up on (or the cap holds) and none has answered since
+    int checkSerial_ = 0;  // bumped per check and when one is given up on; older answers are dropped
+    // Each check runs on a detached thread that holds nothing of the session, so a hung
+    // disk never blocks a later check or quit; the thread only counts itself here.
+    std::shared_ptr<std::atomic<int>> checksInFlight_ = std::make_shared<std::atomic<int>>(0);
     std::shared_ptr<int> importToken_ = std::make_shared<int>(0);
     std::set<FileId> importing_;                 // queued or converting, for the current show
     std::map<FileId, std::string> importErrors_;  // per file, so every step using it shows it
@@ -555,7 +573,6 @@ private:
     // Hashing has its own thread so a drop's steps appear within seconds even
     // while earlier conversions run.
     juce::ThreadPool hashPool_{juce::ThreadPoolOptions{}.withThreadName("Bigtop hash").withNumberOfThreads(1)};
-    juce::ThreadPool checkPool_{juce::ThreadPoolOptions{}.withThreadName("Bigtop check").withNumberOfThreads(1)};
     juce::ThreadPool importPool_{juce::ThreadPoolOptions{}.withThreadName("Bigtop import").withNumberOfThreads(1)};
     // Waveform reads get their own low-priority thread: a show's worth of files must never
     // delay an import, and the disk-read thread (tails) and GO never wait for it.

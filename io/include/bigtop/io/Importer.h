@@ -25,8 +25,15 @@ inline constexpr int kImportVersion = 2;
 
 /// @brief Whether a file can be imported, judged by its name only.
 /// @param file Any file (it need not exist).
-/// @return True for extension .wav, .flac or .mp3, in any letter case.
+/// @return True for .wav, .aif, .aiff, .flac, .mp3 and .ogg, and for the formats
+///         only ffmpeg reads (.m4a, .aac, .mp4, .opus, .wma), in any letter case.
 bool isImportable(const juce::File& file);
+
+/// @brief Finds an installed ffmpeg.
+/// @param pathEnv A PATH-style list of folders (";" between them on Windows, ":" elsewhere).
+/// @return ffmpeg (ffmpeg.exe on Windows) in the first absolute folder that holds it, or an
+///         empty File. Relative entries are skipped: they would depend on the working folder.
+juce::File findFfmpeg(const juce::String& pathEnv);
 
 /// @brief SHA-256 of a file's bytes, for de-duplicating imports.
 /// @param file File to hash. Blocking I/O; not for the audio thread.
@@ -80,6 +87,13 @@ struct ImportResult {
 ///       nothing is trimmed.
 /// @note The finished FLAC is read back (length, rate, channels) before the
 ///       rename, since JUCE cannot report errors when the file is closed.
+/// @note A file JUCE cannot read (the formats only ffmpeg reads, see isImportable(), or a
+///       file whose name hides its format, like Opus named .ogg) is first decoded by the
+///       ffmpeg on PATH (findFfmpeg(); on macOS also Homebrew's folders) into a temporary
+///       32-bit float WAV next to target (deleted again on every path), with a timeout of
+///       2 minutes. Without ffmpeg an ffmpeg-only format fails with "Cannot read <name>:
+///       install ffmpeg to import this format".
+///       ffmpeg is not shipped with the app; the user installs it.
 /// @param progress Optional: called on the converting thread with 0..1 as the
 ///        output grows, at most every 100 ms, and once with 1 on success.
 ImportResult convertToShowAudio(const juce::File& source, const juce::File& target,

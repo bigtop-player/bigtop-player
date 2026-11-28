@@ -26,6 +26,7 @@
 #include "StatusBar.h"
 #include "StepEditor.h"
 #include "StepList.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -48,8 +49,9 @@ public:
     ~MainComponent() override;
 
     /// @brief The window's close button or Alt+F4.
-    /// @return True when the app may quit now. In Show mode it returns false and
-    ///         asks "Quit Bigtop Player during the show?" (Cancel is the default);
+    /// @return True when the app may quit now. In Show mode, or in any mode while a
+    ///         sound plays, it returns false and asks ("Quit Bigtop Player during the
+    ///         show?" / "Sounds are playing. Quit Bigtop Player?"; Cancel is the default);
     ///         Quit then calls the quit handler (JUCEApplication::quit in the app).
     bool quitRequested();
 
@@ -114,15 +116,15 @@ private:
     PadEditor padEditor_;  // same slot; the pad grid fills the slot while none of the three is open
     PadGrid pads_;
     ModeFrame goFrame_;  // behind GO, in the mode colour (added before GO)
-    juce::TextButton goButton_{"GO (Space)"}, fadeButton_{"Fade out (Esc)"};
-    juce::TextButton pauseButton_{"Pause (P)"};  // "Resume (P)" while paused; hidden in Show mode (Action::Pause)
+    juce::TextButton goButton_{tr("GO (Space)")}, fadeButton_{tr("Fade out (Esc)")};
+    juce::TextButton pauseButton_{tr("Pause (P)")};  // "Resume (P)" while paused; hidden in Show mode (Action::Pause)
     std::function<void(bool)> keepAwake_;   // setKeepAwake, or the Offline stand-in
     std::optional<bool> awake_;             // what keepAwake_ was last told; unset = never
     std::function<void()> onQuitConfirmed_ = [] { if (auto* a = juce::JUCEApplicationBase::getInstance()) a->quit(); };
     ShowCheckPanel showCheck_;                    // over the step list while open; see openShowCheck()
     AlertBanner alertBanner_;                     // over the top of the step list; see ShowSession::alert
-    juce::Label pausedBanner_{{}, "PAUSED"};      // over the running area while the snapshot says paused
-    juce::TextButton addFadeButton_{"+ Fade"};  // Edit mode only (Action::EditStructure)
+    juce::Label pausedBanner_{{}, tr("PAUSED")};      // over the running area while the snapshot says paused
+    juce::TextButton addFadeButton_{tr("+ Fade")};  // Edit mode only (Action::EditStructure)
     ModeBar modeBar_;
     StatusBar status_;
     juce::TooltipWindow tooltips_{this};  // shows a failed import's reason on its row

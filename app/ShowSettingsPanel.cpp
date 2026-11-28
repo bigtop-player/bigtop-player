@@ -3,6 +3,7 @@
 
 #include "bigtop/ShowEdits.h"
 #include "bigtop/io/ArtNetSender.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -39,7 +40,7 @@ T& adopt(juce::Component& parent, std::vector<std::unique_ptr<juce::Component>>&
 }  // namespace
 
 ShowSettingsPanel::ShowSettingsPanel(ShowSession& session) : session_(session) {
-    title_.setText("Show settings", juce::dontSendNotification);
+    title_.setText(tr("Show settings"), juce::dontSendNotification);
     title_.setFont(juce::FontOptions(20.0f, juce::Font::bold));
     close_.setWantsKeyboardFocus(false);
     close_.onClick = [this] {
@@ -138,16 +139,16 @@ void ShowSettingsPanel::rebuild() {
         y += kRow + kGap;
     };
 
-    number("Default fade", NumberField::Format::Seconds, 0.0, kEditMaxSeconds, 0.5,
+    number(tr("Default fade"), NumberField::Format::Seconds, 0.0, kEditMaxSeconds, 0.5,
            [](const Show& s) { return s.settings.defaultFadeSeconds; },
            [](Show& s, double v) { s.settings.defaultFadeSeconds = v; });
     // Headroom for dropped files: a new step can still be pushed louder on the fader.
-    number("Level for new steps", NumberField::Format::Db, -60.0, kMaxLevelDb, 0.5,
+    number(tr("Level for new steps"), NumberField::Format::Db, -60.0, kMaxLevelDb, 0.5,
            [](const Show& s) { return s.settings.newStepLevelDb; },
            [](Show& s, double v) { s.settings.newStepLevelDb = v; });
 
     // Pause in Show mode: off by default, so Show mode keeps only what is safe in a show.
-    auto& pauseInShow = adopt(content_, owned_, std::make_unique<juce::ToggleButton>("Pause in Show mode"));
+    auto& pauseInShow = adopt(content_, owned_, std::make_unique<juce::ToggleButton>(tr("Pause in Show mode")));
     pauseInShow.setComponentID("pauseInShow");
     pauseInShow.setBounds(150, y, width - 150, kRow);
     pauseInShow.setEnabled(editable);
@@ -169,7 +170,7 @@ void ShowSettingsPanel::rebuild() {
     y += kRow + kGap;
 
     // Art-Net target: used only with the "Default" adapter (design 9).
-    label("Art-Net target", 0, 150);
+    label(tr("Art-Net target"), 0, 150);
     auto& target = adopt(content_, owned_, std::make_unique<juce::TextEditor>());
     target.setBounds(150, y, width - 150, kRow);
     target.setInputRestrictions(15, "0123456789.");
@@ -187,7 +188,7 @@ void ShowSettingsPanel::rebuild() {
                     return true;
                 });
             else
-                session_.flash("Not an IPv4 address (like 255.255.255.255)");
+                session_.flash(tr("Not an IPv4 address (like 255.255.255.255)"));
         }
         pullTarget(true);
     };
@@ -205,16 +206,16 @@ void ShowSettingsPanel::rebuild() {
     y += kRow + kGap;
 
     // Adapter list: "Default" first, then every adapter with an IPv4 address.
-    label("Network adapter (the target above applies to Default only)", 0, width, juce::Colours::grey);
+    label(tr("Network adapter (the target above applies to Default only)"), 0, width, juce::Colours::grey);
     y += kRow;
     const auto stored = session_.artNetAdapter();
-    std::vector<std::pair<juce::String, juce::String>> entries{{"Default (the system picks)", ""}};
+    std::vector<std::pair<juce::String, juce::String>> entries{{tr("Default (the system picks)"), ""}};
     bool found = stored.isEmpty();
     for (const auto& a : session_.adapters()) {
         entries.emplace_back(a.label(), a.address.toString());
         found = found || a.address.toString() == stored;
     }
-    if (!found) entries.emplace_back(stored + " (not found, using Default)", stored);  // keep the choice visible
+    if (!found) entries.emplace_back(stored + tr(" (not found, using Default)"), stored);  // keep the choice visible
     for (const auto& [name, address] : entries) {
         auto& b = adopt(content_, owned_, std::make_unique<juce::TextButton>(name));
         b.setBounds(0, y, width, kRow);
@@ -229,7 +230,7 @@ void ShowSettingsPanel::rebuild() {
     }
 
     // Timecode frame rate.
-    label("Timecode frame rate", 0, 190);
+    label(tr("Timecode frame rate"), 0, 190);
     {
         const int fpsValues[] = {24, 25, 30};
         int x = 190;
@@ -259,13 +260,13 @@ void ShowSettingsPanel::rebuild() {
     }
 
     // Pad grid. resizePadGrid clamps and keeps rows * columns within the pad limit.
-    number("Pad rows", NumberField::Format::Count, kMinPadRows, kMaxPadRows, 1.0,
+    number(tr("Pad rows"), NumberField::Format::Count, kMinPadRows, kMaxPadRows, 1.0,
            [](const Show& s) { return static_cast<double>(s.settings.padRows); },
            [](Show& s, double v) { resizePadGrid(s, static_cast<int>(v), s.settings.padCols); });
-    number("Pad columns", NumberField::Format::Count, kMinPadCols, kMaxPadCols, 1.0,
+    number(tr("Pad columns"), NumberField::Format::Count, kMinPadCols, kMaxPadCols, 1.0,
            [](const Show& s) { return static_cast<double>(s.settings.padCols); },
            [](Show& s, double v) { resizePadGrid(s, s.settings.padRows, static_cast<int>(v)); });
-    label("At most " + juce::String(kMaxPads) + " pads in total.", 0, width, juce::Colours::grey);
+    label(tr("At most %1 pads in total.").replace("%1", juce::String(kMaxPads)), 0, width, juce::Colours::grey);
     y += kRow + kGap;
 
     // Ontime: off by default, so a show without Ontime sends nothing and shows no light.
@@ -290,8 +291,8 @@ void ShowSettingsPanel::rebuild() {
         pull(true);
         y += kRow + kGap;
     };
-    tick("Send cues to Ontime", "ontimeEnabled", &Settings::ontimeEnabled);
-    label("Ontime host", 0, 150);
+    tick(tr("Send cues to Ontime"), "ontimeEnabled", &Settings::ontimeEnabled);
+    label(tr("Ontime host"), 0, 150);
     auto& host = adopt(content_, owned_, std::make_unique<juce::TextEditor>());
     host.setComponentID("ontimeHost");
     host.setBounds(150, y, width - 150, kRow);
@@ -310,7 +311,7 @@ void ShowSettingsPanel::rebuild() {
                     return true;
                 });
             else
-                session_.flash("Not a host name or IPv4 address");
+                session_.flash(tr("Not a host name or IPv4 address"));
         }
         pullHost(true);
     };
@@ -326,10 +327,10 @@ void ShowSettingsPanel::rebuild() {
     pulls_.push_back(pullHost);
     pullHost(true);
     y += kRow + kGap;
-    number("Ontime port", NumberField::Format::Count, 1, 65535, 1.0,
+    number(tr("Ontime port"), NumberField::Format::Count, 1, 65535, 1.0,
            [](const Show& s) { return static_cast<double>(s.settings.ontimePort); },
            [](Show& s, double v) { s.settings.ontimePort = static_cast<int>(v); });
-    tick("Pause, Resume and Esc follow in Ontime", "ontimeFollow", &Settings::ontimeFollowTransport);
+    tick(tr("Pause, Resume and Esc follow in Ontime"), "ontimeFollow", &Settings::ontimeFollowTransport);
 
     status_ = &label("", 0, width, juce::Colours::grey);
     status_->setText(session_.sender().status().text, juce::dontSendNotification);

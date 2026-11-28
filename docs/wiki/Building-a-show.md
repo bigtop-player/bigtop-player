@@ -4,7 +4,7 @@ Work in **Edit** mode. A show is a list of **steps**; one GO runs one step.
 
 ## Add, reorder, delete
 
-- Drop files on the list (WAV, AIFF, FLAC, MP3, Ogg): they land where the insertion line is, at the show's level for new steps (-6 dB unless Show settings says otherwise, so a step can still be pushed louder). While a file converts its row shows a progress bar and the status bar says "Importing 3 of 10". A row whose import failed or was cut short (the app was closed meanwhile) has a **Retry** button in Edit mode: it converts the file again from the copy the show keeps.
+- Drop files on the list (WAV, AIFF, FLAC, MP3, Ogg; m4a, AAC, Opus and WMA when ffmpeg is installed, see below): they land where the insertion line is, at the show's level for new steps (-6 dB unless Show settings says otherwise, so a step can still be pushed louder). While a file converts its row shows a progress bar and the status bar says "Importing 3 of 10". A row whose import failed or was cut short (the app was closed meanwhile) has a **Retry** button in Edit mode: it converts the file again from the copy the show keeps.
 - Drag a row by the grab handle at its left edge (three bars, 48 px wide) to move it. The line shows where it will land; the list scrolls near its edges. Outside the list the line disappears: letting go there changes nothing. Moving rows never changes which step is NEXT.
 - Press Delete on the selected row, or "Delete step" in the editor. The audio file stays in the show folder. A step that is playing asks first; its sound plays on, and its running row keeps the name and waveform until it ends.
 - **+ Fade** inserts a step with no sound after NEXT.
@@ -36,6 +36,15 @@ A step can also change sounds that are already playing: for each, **keep**, **go
 ## Everything else
 
 Sounds the step does not mention follow the step's **everything else** rule: fade out over a time, or keep. A step that starts a sound fades the rest out over 2 s by default; a step with no sound keeps them. A plain playlist therefore needs no setup.
+
+## m4a, AAC, Opus and WMA
+
+Bigtop Player reads WAV, AIFF, FLAC, MP3 and Ogg itself.
+For m4a, AAC, Opus and WMA it uses ffmpeg, if it is installed: Bigtop Player does not ship ffmpeg.
+On Windows run `winget install ffmpeg` in a terminal, then restart Bigtop Player.
+On macOS `brew install ffmpeg`, on Linux the distribution's ffmpeg package.
+Bigtop Player finds ffmpeg on the PATH.
+ffmpeg is only used while a file imports; the show plays from the converted FLAC, so ffmpeg is never needed during a show.
 
 ## Show settings and pads
 

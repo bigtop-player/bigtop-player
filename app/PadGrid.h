@@ -18,6 +18,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -145,8 +146,8 @@ private:
     juce::String labelOf(int index) const;
 
     ShowSession& session_;
-    juce::Label title_{{}, "Pads"};
-    juce::ToggleButton editToggle_{"Edit pads"};
+    juce::Label title_{{}, tr("Pads")};
+    juce::ToggleButton editToggle_{tr("Edit pads")};
     juce::Viewport view_;
     std::unique_ptr<Cells> cells_;
     Snapshot snap_{};

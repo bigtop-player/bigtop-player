@@ -3,6 +3,7 @@
 
 #include "Pointer.h"
 #include "UiClock.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -57,7 +58,7 @@ void ModeBar::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour(modeColour(mode_)));
     g.setColour(kDark);
     g.setFont(juce::FontOptions(30.0f, juce::Font::bold));
-    g.drawText(modeName(mode_), getLocalBounds().withTrimmedLeft(16), juce::Justification::centredLeft);
+    g.drawText(tr(modeName(mode_)), getLocalBounds().withTrimmedLeft(16), juce::Justification::centredLeft);
 }
 
 void ModeBar::resized() {
@@ -98,10 +99,10 @@ void ModeBar::Button::paint(juce::Graphics& g) {
     g.setFont(juce::FontOptions(18.0f, juce::Font::bold));
     // In Show mode the others say how to leave, so the 2 s hold is discoverable.
     const bool needsHold = bar_.mode_ == ShowMode::Show && !current;
-    g.drawText(modeName(mode_), getLocalBounds().withTrimmedBottom(needsHold ? 14 : 0), juce::Justification::centred);
+    g.drawText(tr(modeName(mode_)), getLocalBounds().withTrimmedBottom(needsHold ? 14 : 0), juce::Justification::centred);
     if (needsHold) {
         g.setFont(juce::FontOptions(12.0f));
-        g.drawText("hold 2 s", getLocalBounds().withTrimmedTop(26), juce::Justification::centred);
+        g.drawText(tr("hold 2 s"), getLocalBounds().withTrimmedTop(26), juce::Justification::centred);
     }
 }
 

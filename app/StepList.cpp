@@ -7,6 +7,7 @@
 #include <array>
 
 #include "Pointer.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -352,7 +353,7 @@ void StepList::paintRow(int row, juce::Graphics& g, int width, int height) {
         g.setColour(juce::Colour(0xff3a4a60));
         g.fillRoundedRectangle(button.toFloat(), 6.0f);
         g.setColour(juce::Colours::white);
-        g.drawText("Edit", button, juce::Justification::centred);
+        g.drawText(tr("Edit"), button, juce::Justification::centred);
         g.setColour(textColour);
         r.removeFromRight(12);
         if (retryShown(step, usable, importing, failed)) {
@@ -360,7 +361,7 @@ void StepList::paintRow(int row, juce::Graphics& g, int width, int height) {
             g.setColour(kRed);
             g.fillRoundedRectangle(retry.toFloat(), 6.0f);
             g.setColour(juce::Colours::white);
-            g.drawText("Retry", retry, juce::Justification::centred);
+            g.drawText(tr("Retry"), retry, juce::Justification::centred);
             g.setColour(textColour);
             r.removeFromRight(12);
         }
@@ -373,10 +374,10 @@ void StepList::paintRow(int row, juce::Graphics& g, int width, int height) {
     juce::String text;
     switch (state) {
         case StepRowState::None: break;
-        case StepRowState::Next: text = "NEXT"; break;
-        case StepRowState::Starting: text = juce::String::fromUTF8("starting\xe2\x80\xa6"); break;
-        case StepRowState::Playing: text = "playing"; break;
-        case StepRowState::Done: text = "done"; break;
+        case StepRowState::Next: text = tr("NEXT"); break;
+        case StepRowState::Starting: text = tr("starting\xe2\x80\xa6"); break;
+        case StepRowState::Playing: text = tr("playing"); break;
+        case StepRowState::Done: text = tr("done"); break;
         case StepRowState::Importing:
             if (const auto p = session_.importProgress(step.sound->file)) {
                 // A bar under the text: a long WAV can take a while, and a moving bar says it is working.
@@ -386,18 +387,18 @@ void StepList::paintRow(int row, juce::Graphics& g, int width, int height) {
                 g.setColour(juce::Colour(0xff4a9eff));
                 g.fillRect(bar.withWidth(juce::roundToInt(static_cast<float>(bar.getWidth()) * *p)));
                 g.setColour(textColour);
-                text = "importing " + juce::String(juce::roundToInt(*p * 100.0f)) + "%";
+                text = tr("importing ") + juce::String(juce::roundToInt(*p * 100.0f)) + "%";
             } else {
-                text = juce::String::fromUTF8("importing\xe2\x80\xa6");
+                text = tr("importing\xe2\x80\xa6");
             }
             break;
         case StepRowState::MissingFile:
-            text = failed ? "import failed" : "missing file";  // the reason is the row's tooltip
+            text = failed ? tr("import failed") : tr("missing file");  // the reason is the row's tooltip
             g.setColour(kRed);
             break;
     }
     // A step without a sound is a fade step: say so where a file's state would go.
-    if (!step.sound) text = text.isEmpty() ? "fade" : text + juce::String::fromUTF8(" \xc2\xb7 fade");
+    if (!step.sound) text = text.isEmpty() ? tr("fade") : text + tr(" \xc2\xb7 fade");
     g.drawText(text, stateArea, juce::Justification::centredRight);
 
     // Details: smaller grey lines, the first one starting 8 px above the name line's bottom.
@@ -447,11 +448,11 @@ juce::String StepList::rowTitle(int row) const {
     if (row < 0 || row >= numRows() || static_cast<size_t>(row) >= details_.size()) return {};
     const Step& step = session_.controller().show().steps[static_cast<size_t>(row)];
     juce::String title = juce::String(row + 1) + ", " + juce::String::fromUTF8(step.name.c_str());
-    if (row == session_.controller().nextIndex()) title << ", next";
+    if (row == session_.controller().nextIndex()) title << tr(", next");
     // The words the row shows in red (stepRowState's missing file, not while importing).
     if (step.sound && !session_.importing(step.sound->file) &&
         (!session_.sources().fileUsable(step.sound->file) || session_.fileProblem(step.sound->file)))
-        title << (session_.importError(step.sound->file).isNotEmpty() ? ", import failed" : ", missing file");
+        title << (session_.importError(step.sound->file).isNotEmpty() ? tr(", import failed") : tr(", missing file"));
     for (const DetailLine& line : details_[static_cast<size_t>(row)])
         if (!line.text.empty()) title << ", " << juce::String::fromUTF8(line.text.c_str());  // a reserved blank line says nothing
     return title;

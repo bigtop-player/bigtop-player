@@ -311,6 +311,8 @@ void Engine::startVoice(const StartSpec& spec, int64_t restartFrames) noexcept {
     if (spec.key < kPadKeyBase)
         for (Voice& older : voices_)
             if (older.source && older.key == 0 && older.formerKey == spec.key) {
+                // Frozen by a pause it is silent, and its declick could not run until Resume.
+                if (frozen(older)) { endVoice(older); continue; }
                 older.declick.fadeTo(0.0f, declickFrames());
                 older.stopWhenSilent = true;
                 older.formerKey = 0;

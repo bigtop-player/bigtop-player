@@ -21,6 +21,7 @@ Before you call work done, run the whole gate from CONTRIBUTING.md: zero warning
 - Never silence a warning; fix it. Never weaken a test to make it pass.
 - Bugs: write a test that fails on the current code first, then fix. Keep the test.
 - Every public declaration gets a `///` Doxygen comment (`@brief`, `@param`, `@return`); non-trivial code gets comments that explain why. Comments state the reason itself, never "as decided on <date>".
+- Every text the app shows goes through `tr("...")` (`app/Language.h`), with `%1`, `%2` for values; run `python tools/update-language.py` after adding or changing one.
 - Nothing on the audio thread allocates, locks or does I/O.
 - Tests, screenshots and docs use invented data: IPs from 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24; made-up names and paths. Tests open no real audio device and send no real network packet.
 - Behaviour or UI change: update the README feature list, `docs/wiki/`, and re-render screenshots with `--docs-screenshots docs/images` in the same change.

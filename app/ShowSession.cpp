@@ -9,11 +9,13 @@
 
 #include "bigtop/Gain.h"
 #include "bigtop/ShowEdits.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
 namespace {
 
+const char* const kCheckHungText = NEEDS_TRANS("File check not answering (slow or hung disk?)");
 constexpr int kTicksPerRetry = 8;            // 4 Hz tick -> device retry every 2 s
 constexpr juce::uint32 kStallMs = 1000;      // running but no engine frames this long = stalled
 
@@ -139,9 +141,9 @@ bool ShowSession::quiet(std::string& error) {
     if (provider_->liveSources() == 0) return true;
     // Without a playing device the engine stands still, so its sounds can
     // never finish and waiting would not help.
-    error = output_->running() ? "Sounds are still playing. Fade out, wait until all is silent, then try again."
-                               : "No audio device is playing, so this show's last sounds cannot finish. Get the "
-                                 "audio device back (or restart the app), then try again.";
+    error = (output_->running() ? tr("Sounds are still playing. Fade out, wait until all is silent, then try again.")
+                                : tr("No audio device is playing, so this show's last sounds cannot finish. Get the audio device back (or restart the app), then try again."))
+                .toStdString();
     return false;
 }
 
@@ -208,7 +210,7 @@ bool ShowSession::createNew(const juce::File& dir, std::string& error) {
 bool ShowSession::restoreBackupAndOpen(const juce::File& dir, const juce::File& backup, std::string& error) {
     if (!quiet(error)) return false;  // the broken show.json is replaced only if we can open
     if (!io::ShowFolder(dir).restoreBackup(backup)) {
-        error = "The backup could not be restored.";
+        error = tr("The backup could not be restored.").toStdString();
         return false;
     }
     return open(dir, error, nullptr);
@@ -232,13 +234,13 @@ void ShowSession::saved(io::SaveResult result) {
     saveOk_ = result == io::SaveResult::Saved;
     switch (result) {
         case io::SaveResult::Saved:
-            saveText_ = "Saved " + (fixedSavedTime_.isNotEmpty() ? fixedSavedTime_ : juce::Time::getCurrentTime().formatted("%H:%M:%S"));
+            saveText_ = tr("Saved ") + (fixedSavedTime_.isNotEmpty() ? fixedSavedTime_ : juce::Time::getCurrentTime().formatted("%H:%M:%S"));
             break;
         case io::SaveResult::ReadBackFailed:
-            saveText_ = "NOT SAVED: the show could not be read back";
+            saveText_ = tr("NOT SAVED: the show could not be read back");
             break;
         case io::SaveResult::WriteFailed:
-            saveText_ = "NOT SAVED: the disk refused the write";
+            saveText_ = tr("NOT SAVED: the disk refused the write");
             break;
     }
 }
@@ -291,7 +293,7 @@ bool ShowSession::keepFader(StepId id) {
     const auto step = std::find_if(steps.begin(), steps.end(), [id](const Step& s) { return s.id == id; });
     if (step == steps.end() || !step->sound) return false;  // a removed step has no level to store into
     if (!controller_->keepTrim(id)) {
-        flash("Engine busy, press again");
+        flash(tr("Engine busy, press again"));
         return false;
     }
     // The level heard may come from a later step's Level change, not the start step.
@@ -329,8 +331,8 @@ bool ShowSession::allowed(Action action) {
     if (bigtop::app::allowed(mode_, action)) return true;
     // Say which mode refuses and the way out, so the operator is never left guessing.
     flash(mode_ == ShowMode::Show
-              ? juce::String("Show mode: locked (hold a mode button for 2 s to leave)")
-              : juce::String("Rehearsal mode: only levels and times can change (switch to Edit)"));
+              ? tr("Show mode: locked (hold a mode button for 2 s to leave)")
+              : tr("Rehearsal mode: only levels and times can change (switch to Edit)"));
     return false;
 }
 
@@ -348,8 +350,8 @@ void ShowSession::importFiles(const juce::StringArray& paths, int index) {
             refused.add(f.getFileName());
     }
     juce::StringArray notices;
-    if (!folders.isEmpty()) notices.add("Folders are not imported; drop the audio files: " + folders.joinIntoString(", "));
-    if (!refused.isEmpty()) notices.add("Not added (only WAV, AIFF, FLAC, MP3 and Ogg files): " + refused.joinIntoString(", "));
+    if (!folders.isEmpty()) notices.add(tr("Folders are not imported; drop the audio files: ") + folders.joinIntoString(", "));
+    if (!refused.isEmpty()) notices.add(tr("Not added (only audio files: WAV, AIFF, FLAC, MP3, Ogg, and m4a, AAC, MP4, Opus, WMA with ffmpeg): ") + refused.joinIntoString(", "));
     if (!notices.isEmpty()) flash(notices.joinIntoString(" | "));
     if (files.empty()) return;
     // Only the token and the files cross threads; the show is touched in hashed().
@@ -368,8 +370,8 @@ void ShowSession::hashed(const std::vector<juce::File>& files, const std::vector
         pendingDrops_.push_back({files, hashes, index});
         size_t waiting = 0;
         for (const auto& d : pendingDrops_) waiting += d.files.size();
-        flash(juce::String(static_cast<int>(waiting)) + (waiting == 1 ? " dropped file waits" : " dropped files wait") +
-              " for Edit mode");
+        flash((waiting == 1 ? tr("%1 dropped file waits for Edit mode") : tr("%1 dropped files wait for Edit mode"))
+                  .replace("%1", juce::String(static_cast<int>(waiting))));
         return;
     }
     std::vector<DroppedFile> dropped;
@@ -384,7 +386,7 @@ void ShowSession::hashed(const std::vector<juce::File>& files, const std::vector
         sources.push_back(files[i]);
     }
     if (dropped.empty()) {  // nothing readable: no edit, no save
-        flash("Could not be read: " + unreadable.joinIntoString(", "));
+        flash(tr("Could not be read: ") + unreadable.joinIntoString(", "));
         return;
     }
     Show edited = controller_->show();
@@ -395,8 +397,8 @@ void ShowSession::hashed(const std::vector<juce::File>& files, const std::vector
                               .toStdString();
     });
     juce::StringArray notices;
-    if (!unreadable.isEmpty()) notices.add("Could not be read: " + unreadable.joinIntoString(", "));
-    if (!out.empty() && out.back().step == 0) notices.add("Some files were not added: the show has no step ids left");
+    if (!unreadable.isEmpty()) notices.add(tr("Could not be read: ") + unreadable.joinIntoString(", "));
+    if (!out.empty() && out.back().step == 0) notices.add(tr("Some files were not added: the show has no step ids left"));
     if (!notices.isEmpty()) flash(notices.joinIntoString(" | "));
 
     // Which files need converting, decided before the commit so the original's
@@ -432,11 +434,11 @@ void ShowSession::importToPad(const juce::File& file, int index) {
     const auto& st = controller_->show().settings;
     if (index < 0 || index >= st.padRows * st.padCols) return;  // hidden pads cannot be assigned
     if (file.isDirectory()) {
-        flash("Folders are not imported; drop an audio file: " + file.getFileName());
+        flash(tr("Folders are not imported; drop an audio file: ") + file.getFileName());
         return;
     }
     if (!io::isImportable(file) || !file.existsAsFile()) {
-        flash("Not added (only WAV, AIFF, FLAC, MP3 and Ogg files): " + file.getFileName());
+        flash(tr("Not added (only audio files: WAV, AIFF, FLAC, MP3, Ogg, and m4a, AAC, MP4, Opus, WMA with ffmpeg): ") + file.getFileName());
         return;
     }
     hashPool_.addJob([this, file, index, token = std::weak_ptr<int>(importToken_)] {
@@ -449,11 +451,11 @@ void ShowSession::importToPad(const juce::File& file, int index) {
 
 void ShowSession::padHashed(const juce::File& file, const std::string& hash, int index) {
     if (!bigtop::app::allowed(mode_, Action::AssignPad)) {
-        flash("Pad not assigned: Edit mode ended");
+        flash(tr("Pad not assigned: Edit mode ended"));
         return;
     }
     if (hash.empty()) {
-        flash("Could not be read: " + file.getFileName());
+        flash(tr("Could not be read: ") + file.getFileName());
         return;
     }
     Show edited = controller_->show();
@@ -490,13 +492,21 @@ void ShowSession::padHashed(const juce::File& file, const std::string& hash, int
         convert(file, id, target, keepAs);
 }
 
-void ShowSession::convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs) {
+void ShowSession::convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs,
+                          bool replaceTarget) {
     if (importing_.empty()) importsTotal_ = 0;  // a new batch
     ++importsTotal_;
     importing_.insert(file);
     importErrors_.erase(file);
     const auto showDir = folder_->dir();
-    importPool_.addJob([this, source, file, target, showDir, keepAs, token = std::weak_ptr<int>(importToken_)] {
+    importPool_.addJob([this, source, file, target, showDir, keepAs, replaceTarget, token = std::weak_ptr<int>(importToken_)] {
+        if (replaceTarget && target.exists() && !target.deleteFile()) {
+            const io::ImportResult inUse{false, (tr("The old file is in use: ") + target.getFullPathName()).toStdString()};
+            juce::MessageManager::callAsync([this, file, inUse, token] {
+                if (token.lock() != nullptr) converted(file, inUse);
+            });
+            return;
+        }
         // The original first: it is what an export carries and what a rebuild starts from.
         // A failed copy only loses that convenience (export then falls back to the FLAC).
         if (!keepAs.empty()) io::keepOriginal(source, showDir, keepAs);
@@ -561,7 +571,7 @@ bool ShowSession::assignStepToPad(StepId step, int pad) {
     const auto it = std::find_if(steps.begin(), steps.end(), [step](const Step& s) { return s.id == step; });
     if (it == steps.end()) return false;
     if (!it->sound) {
-        flash("A fade step has no sound to put on a pad");
+        flash(tr("A fade step has no sound to put on a pad"));
         return false;
     }
     const Sound sound = *it->sound;
@@ -592,7 +602,7 @@ std::optional<StepId> ShowSession::addFadeStep() {
     Show edited = controller_->show();
     const auto id = allocateStepId(edited);
     if (!id) {
-        flash("No step ids left");
+        flash(tr("No step ids left"));
         return std::nullopt;
     }
     Step step = makeStep(*id, edited.settings, std::nullopt);
@@ -628,12 +638,27 @@ void ShowSession::tick() {
     const auto isLost = [](const AlertEntry& a) { return a.kind == AlertKind::DeviceLost; };
     if (!lost) std::erase_if(alerts_, isLost);
     else if (std::none_of(alerts_.begin(), alerts_.end(), isLost))
-        alert(AlertKind::DeviceLost, juce::String::fromUTF8("Audio device lost \xe2\x80\x94 retrying"));
+        alert(AlertKind::DeviceLost, tr("Audio device lost \xe2\x80\x94 retrying"));
     const auto now = uiMs();
     std::erase_if(alerts_, [now](const AlertEntry& a) { return a.kind != AlertKind::DeviceLost && now - a.ms >= kAlertMs; });
+    if (checkRunning_ && now - checkStartedMs_ >= kCheckHungMs) {
+        // Given up on: its late answer is dropped and the next check waits a whole interval.
+        ++checkSerial_;
+        checkRunning_ = false;
+        lastCheckMs_ = now;
+        checkHung_ = true;
+    }
+    // At the cap no new check can start, so nothing would ever report the disk again.
+    if (checksInFlight_->load() >= kMaxChecksInFlight) checkHung_ = true;
+    if (checkHung_) {
+        // Sticky until a check answers: refreshed in place, so it neither expires nor jumps ahead of newer problems.
+        const auto hung = std::find_if(alerts_.begin(), alerts_.end(), [](const AlertEntry& a) { return a.text == tr(kCheckHungText); });
+        if (hung != alerts_.end()) hung->ms = now;
+        else alert(AlertKind::MissingFile, tr(kCheckHungText));
+    }
     if (isOpen() && now - lastCheckMs_ >= kFileCheckMs) checkFilesNow();
     ontime_->tick(now);
-    if (ontime_->takeStartFailure()) alert(AlertKind::Ontime, "Ontime did not answer: " + ontime_->lastError());
+    if (ontime_->takeStartFailure()) alert(AlertKind::Ontime, tr("Ontime did not answer: ") + ontime_->lastError());
     const auto frames = engine_->snapshot().framesProcessed;
     if (frames != lastFrames_ || !output_->running()) {
         lastFrames_ = frames;
@@ -646,10 +671,10 @@ ShowSession::Status ShowSession::status() const {
     const bool running = output_->running();
     const bool stalled = running && uiMs() - lastAdvanceMs_ >= kStallMs;
     s.audioOk = running && !stalled;
-    s.audioText = s.audioOk     ? juce::String("Audio OK")
-                  : stalled     ? juce::String("Audio: device stalled")
-                  : hasDesired_ ? juce::String(juce::CharPointer_UTF8("Audio: device lost \xe2\x80\x94 retrying"))
-                                : juce::String("Audio: no device");
+    s.audioText = s.audioOk     ? tr("Audio OK")
+                  : stalled     ? tr("Audio: device stalled")
+                  : hasDesired_ ? tr("Audio: device lost \xe2\x80\x94 retrying")
+                                : tr("Audio: no device");
     s.clip = clipLatched_;
     s.droppedStarts = engine_->snapshot().droppedStarts;
     s.dropouts = provider_ != nullptr ? provider_->dropouts() : 0;
@@ -676,7 +701,10 @@ std::vector<ShowSession::FileState> ShowSession::statFiles(const std::vector<juc
 
 void ShowSession::checkFilesNow() {
     if (!isOpen() || checkRunning_) return;  // one at a time: a slow disk must not pile checks up
+    // shortcut: hung checks are left running up to kMaxChecksInFlight; a disk that eats more stays unchecked until one answers.
+    if (checksInFlight_->load() >= kMaxChecksInFlight) return;
     lastCheckMs_ = uiMs();
+    checkStartedMs_ = lastCheckMs_;
     const auto& show = controller_->show();
     std::vector<FileId> ids;
     std::vector<juce::File> files;
@@ -686,22 +714,29 @@ void ShowSession::checkFilesNow() {
         files.push_back(folder_->dir().getChildFile(juce::String::fromUTF8(f.path.c_str())));
     }
     checkRunning_ = true;
-    checkPool_.addJob([this, ids, files, check = fakeCheckFiles_, token = std::weak_ptr<int>(importToken_)] {
+    ++*checksInFlight_;
+    const bool started = juce::Thread::launch([this, ids, files, serial = ++checkSerial_, check = fakeCheckFiles_,
+                                               inFlight = checksInFlight_, token = std::weak_ptr<int>(importToken_)] {
         auto states = check ? check(files) : statFiles(files);
-        juce::MessageManager::callAsync([this, ids, states = std::move(states), token] {
-            if (token.lock() != nullptr) filesChecked(ids, states);
+        juce::MessageManager::callAsync([this, serial, ids, states = std::move(states), token] {
+            if (token.lock() != nullptr) filesChecked(serial, ids, states);
         });
+        --*inFlight;
     });
+    if (!started) {  // no thread to be had: try again at the next interval
+        --*checksInFlight_;
+        checkRunning_ = false;
+    }
 }
 
 juce::String ShowSession::fileUser(FileId file) const {
     const auto& show = controller_->show();
     for (size_t i = 0; i < show.steps.size(); ++i)
         if (show.steps[i].sound && show.steps[i].sound->file == file)
-            return "Step " + juce::String(static_cast<int>(i) + 1) + " '" + juce::String::fromUTF8(show.steps[i].name.c_str()) + "'";
+            return tr("Step %1 '%2'").replace("%1", juce::String(static_cast<int>(i) + 1)).replace("%2", juce::String::fromUTF8(show.steps[i].name.c_str()));
     for (size_t i = 0; i < show.pads.size(); ++i)
         if (show.pads[i].file && *show.pads[i].file == file)
-            return "Pad " + juce::String(static_cast<int>(i) + 1) + " '" + juce::String::fromUTF8(show.pads[i].name.c_str()) + "'";
+            return tr("Pad %1 '%2'").replace("%1", juce::String(static_cast<int>(i) + 1)).replace("%2", juce::String::fromUTF8(show.pads[i].name.c_str()));
     return {};
 }
 
@@ -713,33 +748,37 @@ std::vector<juce::String> ShowSession::checkReport() const {
     for (const auto& f : show.files) {
         const auto user = fileUser(f.id);
         if (user.isEmpty()) continue;  // a file nothing plays cannot hurt the show
-        if (importing_.count(f.id) != 0) imports.push_back(user + ": still importing");
+        if (importing_.count(f.id) != 0) imports.push_back(user + tr(": still importing"));
         else if (const auto e = importErrors_.find(f.id); e != importErrors_.end())
-            imports.push_back(user + ": import failed: " + juce::String::fromUTF8(e->second.c_str()));
+            imports.push_back(user + tr(": import failed: ") + juce::String::fromUTF8(e->second.c_str()));
         else if (const auto p = fileProblems_.find(f.id); p != fileProblems_.end() && p->second)
-            out.push_back(user + ": file changed");
+            out.push_back(user + tr(": file changed"));
         else if (p != fileProblems_.end() || !provider_->fileUsable(f.id))
-            out.push_back(user + ": file missing");
+            out.push_back(user + tr(": file missing"));
     }
     // Steps and pads that name a file the show does not have at all.
     const auto known = [&](FileId id) { return std::any_of(show.files.begin(), show.files.end(), [id](const AudioFile& f) { return f.id == id; }); };
     for (size_t i = 0; i < show.steps.size(); ++i)
         if (show.steps[i].sound && !known(show.steps[i].sound->file))
-            out.push_back("Step " + juce::String(static_cast<int>(i) + 1) + " '" + juce::String::fromUTF8(show.steps[i].name.c_str()) + "': file missing");
+            out.push_back(tr("Step %1 '%2'").replace("%1", juce::String(static_cast<int>(i) + 1)).replace("%2", juce::String::fromUTF8(show.steps[i].name.c_str())) + tr(": file missing"));
     for (size_t i = 0; i < show.pads.size(); ++i)
         if (show.pads[i].file && !known(*show.pads[i].file))
-            out.push_back("Pad " + juce::String(static_cast<int>(i) + 1) + " '" + juce::String::fromUTF8(show.pads[i].name.c_str()) + "': file missing");
+            out.push_back(tr("Pad %1 '%2'").replace("%1", juce::String(static_cast<int>(i) + 1)).replace("%2", juce::String::fromUTF8(show.pads[i].name.c_str())) + tr(": file missing"));
+    if (checkHung_) out.push_back(tr(kCheckHungText));
     out.insert(out.end(), imports.begin(), imports.end());
     const auto s = status();
     if (!s.audioOk) out.push_back(s.audioText);
-    if (ontime_->state() == io::OntimeClient::State::Error) out.push_back("Ontime: " + ontime_->lastError());
+    if (ontime_->state() == io::OntimeClient::State::Error) out.push_back(tr("Ontime: ") + ontime_->lastError());
     const auto art = sender_->status();
     if (art.state == io::ArtNetStatus::State::Error) out.push_back(art.text);
     return out;
 }
 
-void ShowSession::filesChecked(const std::vector<FileId>& ids, const std::vector<FileState>& states) {
+void ShowSession::filesChecked(int serial, const std::vector<FileId>& ids, const std::vector<FileState>& states) {
+    if (serial != checkSerial_) return;  // a check given up on as hung: a newer one decides
     checkRunning_ = false;
+    checkHung_ = false;
+    std::erase_if(alerts_, [](const AlertEntry& a) { return a.text == tr(kCheckHungText); });
     for (size_t i = 0; i < ids.size() && i < states.size(); ++i) {
         const FileId id = ids[i];
         const auto& st = states[i];
@@ -750,7 +789,7 @@ void ShowSession::filesChecked(const std::vector<FileId>& ids, const std::vector
             const auto user = fileUser(id);
             // Only files the show plays matter, and each is named once until it is fine again.
             if (fileProblems_.insert_or_assign(id, changed).second && user.isNotEmpty())
-                alert(AlertKind::MissingFile, user + (changed ? ": file changed" : ": file missing"));
+                alert(AlertKind::MissingFile, user + (changed ? tr(": file changed") : tr(": file missing")));
         } else {
             fileProblems_.erase(id);
         }
@@ -771,27 +810,23 @@ bool ShowSession::retryImport(FileId file) {
     const auto& files = controller_->show().files;
     const auto f = std::find_if(files.begin(), files.end(), [file](const AudioFile& a) { return a.id == file; });
     if (f == files.end() || f->sourcePath.empty()) {
-        flash("No copy of the original is kept: drop the file again");
+        flash(tr("No copy of the original is kept: drop the file again"));
         return false;
     }
     const auto original = folder_->dir().getChildFile(juce::String::fromUTF8(f->sourcePath.c_str()));
     if (!original.existsAsFile()) {
-        flash("The original file is gone: " + original.getFullPathName());
+        flash(tr("The original file is gone: ") + original.getFullPathName());
         return false;
     }
-    // A killed import leaves a half-written file, and the importer never overwrites one.
-    const auto target = folder_->dir().getChildFile(juce::String::fromUTF8(f->path.c_str()));
-    if (target.exists() && !target.deleteFile()) {
-        flash("The old file is in use: " + target.getFullPathName());
-        return false;
-    }
-    convert(original, file, target, {});
+    // A killed import leaves a half-written file, and the importer never overwrites one,
+    // so the import job deletes it first: on the import thread, as a slow disk must not stall the UI.
+    convert(original, file, folder_->dir().getChildFile(juce::String::fromUTF8(f->path.c_str())), {}, true);
     return true;
 }
 
 juce::String importStatusText(int done, int total) {
     if (total <= 0 || done >= total) return {};
-    return "Importing " + juce::String(done + 1) + " of " + juce::String(total);
+    return tr("Importing %1 of %2").replace("%1", juce::String(done + 1)).replace("%2", juce::String(total));
 }
 
 juce::File ShowSession::browseStart() const {

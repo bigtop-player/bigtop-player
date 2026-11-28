@@ -19,6 +19,7 @@
 
 #include "NumberField.h"
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -76,7 +77,7 @@ private:
     ShowSession& session_;
     StepId id_ = 0;
     juce::Label title_;
-    juce::TextButton close_{"Close"};
+    juce::TextButton close_{tr("Close")};
     juce::Viewport view_;
     juce::Component content_;
     std::vector<std::unique_ptr<juce::Component>> owned_;       // every field of the current build

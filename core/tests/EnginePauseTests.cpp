@@ -187,3 +187,17 @@ TEST_CASE("A Level change of 0 frames fades over the declick time instead of jum
     CHECK(out[480 + 10] == Approx(0.25f));                     // there after 10 ms
     CHECK(e.snapshot().numVoices == 1);
 }
+// A restart while paused: the older fading copy is frozen, so it is silent and
+// goes at once. A declick cannot run while frozen; it would hold the voice
+// until Resume and then play a short tail.
+TEST_CASE("A restart while paused ends a frozen fading copy at once") {
+    // Only the first start sounds, so anything heard after Resume is its copy.
+    Engine e(kRate); ConstSource a(480000), b(480000, 0.0f), c(480000, 0.0f);
+    e.post(startCmd(1, a)); render(e, 640);
+    auto again = startCmd(1, b); again.restartFrames = 240000; e.post(again); render(e, 640);  // a's copy fades over 5 s
+    pauseFully(e);
+    e.post(startCmd(1, c)); render(e, 64);
+    e.post(PauseCommand{false});
+    const auto out = render(e, kPauseFrames + 960);
+    CHECK(std::all_of(out.begin(), out.end(), [](float v) { return v == 0.0f; }));
+}

@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string_view>
@@ -371,7 +372,7 @@ TEST_CASE("chooseAudioTarget avoids files on disk and paths in the show") {
 TEST_CASE("isImportable accepts WAV, AIFF, FLAC, MP3 and Ogg in any case; refuses .txt") {
     for (const char* ok : {"a.wav", "a.WAV", "a.mp3", "a.Mp3", "a.flac", "a.FLAC", "a.aiff", "a.AIF", "a.ogg"})
         CHECK(isImportable(juce::File::getCurrentWorkingDirectory().getChildFile(ok)));
-    for (const char* no : {"a.m4a", "a.txt", "wav", "a.wav.txt"})
+    for (const char* no : {"a.txt", "wav", "a.wav.txt"})
         CHECK_FALSE(isImportable(juce::File::getCurrentWorkingDirectory().getChildFile(no)));
 }
 TEST_CASE("Import reports rising progress, at most every 100 ms, and ends at 1") {
@@ -412,4 +413,106 @@ TEST_CASE("AIFF and Ogg Vorbis import to 48 kHz FLAC of the same length") {
         REQUIRE(reader != nullptr);
         CHECK(std::abs(reader->lengthInSamples - 96000) <= 2048);  // Ogg rounds to its packets
     }
+}
+
+namespace {
+#if JUCE_WINDOWS
+constexpr const char* kPathSep = ";";
+constexpr const char* kFfmpegName = "ffmpeg.exe";
+#else
+constexpr const char* kPathSep = ":";
+constexpr const char* kFfmpegName = "ffmpeg";
+#endif
+
+// Sets PATH for one test and puts the old one back.
+struct ScopedPath {
+    juce::String old = juce::SystemStats::getEnvironmentVariable("PATH", {});
+    explicit ScopedPath(const juce::String& path) { set(path); }
+    ~ScopedPath() { set(old); }
+    static void set(const juce::String& v) {
+#if JUCE_WINDOWS
+        _putenv_s("PATH", v.toRawUTF8());
+#else
+        setenv("PATH", v.toRawUTF8(), 1);
+#endif
+    }
+};
+
+// The machine's ffmpeg, if any: the ffmpeg tests need it and are skipped without it.
+juce::File machineFfmpeg() { return findFfmpeg(juce::SystemStats::getEnvironmentVariable("PATH", {})); }
+}  // namespace
+
+TEST_CASE("isImportable accepts the formats ffmpeg converts") {
+    for (const char* ok : {"a.m4a", "a.M4A", "a.aac", "a.mp4", "a.opus", "a.wma"})
+        CHECK(isImportable(juce::File::getCurrentWorkingDirectory().getChildFile(ok)));
+}
+
+TEST_CASE("findFfmpeg takes the first absolute PATH entry that holds ffmpeg") {
+    TempDir t;
+    const auto a = t.dir.getChildFile("a"), b = t.dir.getChildFile("b");
+    REQUIRE(a.createDirectory().wasOk());
+    REQUIRE(b.createDirectory().wasOk());
+    REQUIRE(b.getChildFile(kFfmpegName).create().wasOk());
+    CHECK(findFfmpeg("relative" + juce::String(kPathSep) + a.getFullPathName() + kPathSep + b.getFullPathName()) ==
+          b.getChildFile(kFfmpegName));
+    CHECK(findFfmpeg(a.getFullPathName()) == juce::File());
+    CHECK(findFfmpeg({}) == juce::File());
+}
+
+TEST_CASE("Without ffmpeg an m4a is refused with the install hint") {
+    TempDir t;
+    const auto src = t.dir.getChildFile("song.m4a"), dst = t.dir.getChildFile("out.flac");
+    REQUIRE(src.replaceWithText("not audio"));
+    const ScopedPath none(t.dir.getFullPathName());
+    const auto r = convertToShowAudio(src, dst);
+    CHECK_FALSE(r.ok);
+    CHECK(r.error == "Cannot read song.m4a: install ffmpeg to import this format");
+    CHECK_FALSE(dst.exists());
+}
+
+TEST_CASE("An m4a imports through ffmpeg") {
+    const auto ffmpeg = machineFfmpeg();
+    if (ffmpeg == juce::File()) SKIP("no ffmpeg on PATH");
+    TempDir t;
+    const auto src = t.dir.getChildFile("tone.m4a"), dst = t.dir.getChildFile("out.flac");
+    juce::ChildProcess make;
+    REQUIRE(make.start(juce::StringArray{ffmpeg.getFullPathName(), "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                                         "sine=frequency=440:sample_rate=44100:duration=1", "-c:a", "aac", src.getFullPathName()}));
+    REQUIRE(make.waitForProcessToFinish(30000));
+    REQUIRE(src.existsAsFile());
+    const auto r = convertToShowAudio(src, dst);
+    INFO(r.error);
+    REQUIRE(r.ok);
+    const auto b = readAll(dst);
+    CHECK(std::abs(b.getNumSamples() - 48000) <= 2048);  // AAC frames are 1024 long
+    CHECK(b.getMagnitude(0, 0, b.getNumSamples()) > 0.1f);
+    CHECK(t.dir.findChildFiles(juce::File::findFiles, false, "*.wav").isEmpty());  // the temporary WAV is gone
+}
+
+TEST_CASE("Junk named .m4a fails with ffmpeg's reason and leaves nothing behind") {
+    if (machineFfmpeg() == juce::File()) SKIP("no ffmpeg on PATH");
+    TempDir t;
+    const auto src = t.dir.getChildFile("junk.m4a"), dst = t.dir.getChildFile("out.flac");
+    REQUIRE(src.replaceWithText("not audio"));
+    const auto r = convertToShowAudio(src, dst);
+    CHECK_FALSE(r.ok);
+    CHECK(juce::String(r.error).startsWith("ffmpeg cannot read junk.m4a"));
+    checkFailedCleanly(src, dst);
+    CHECK(t.dir.findChildFiles(juce::File::findFiles, false, "*.wav").isEmpty());
+}
+
+TEST_CASE("A file whose name hides its format imports through ffmpeg") {
+    const auto ffmpeg = machineFfmpeg();
+    if (ffmpeg == juce::File()) SKIP("no ffmpeg on PATH");
+    TempDir t;
+    const auto src = t.dir.getChildFile("voice.ogg"), dst = t.dir.getChildFile("out.flac");  // Opus, which JUCE's Ogg reader refuses
+    juce::ChildProcess make;
+    REQUIRE(make.start(juce::StringArray{ffmpeg.getFullPathName(), "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                                         "sine=frequency=440:sample_rate=48000:duration=1", "-c:a", "libopus", src.getFullPathName()}));
+    REQUIRE(make.waitForProcessToFinish(30000));
+    REQUIRE(src.existsAsFile());
+    const auto r = convertToShowAudio(src, dst);
+    INFO(r.error);
+    REQUIRE(r.ok);
+    CHECK(std::abs(readAll(dst).getNumSamples() - 48000) <= 2048);
 }

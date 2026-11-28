@@ -5,7 +5,7 @@ Licensed under AGPLv3.
 
 ## Features
 
-- Drop audio files (WAV, AIFF, FLAC, MP3, Ogg) on the list: each becomes a step, converted in the background with a progress bar on its row.
+- Drop audio files (WAV, AIFF, FLAC, MP3, Ogg; m4a, AAC, Opus and WMA when [ffmpeg](https://ffmpeg.org) is installed) on the list: each becomes a step, converted in the background with a progress bar on its row.
 - New steps start at -6 dB (a show setting), so there is headroom to push them louder.
 - A failed import has a Retry button on its row.
 - Steps that are playing are tinted green in the list, so you see at a glance where the show is.
@@ -27,6 +27,7 @@ Licensed under AGPLv3.
 - Ontime: GO can start an Ontime cue, and Pause, Resume and Esc can follow; a status light shows whether Ontime answers.
 - Deleting a step that is playing asks first; its sound plays on.
 - About (in Settings) names the version, the licence and the project page.
+- Every text on screen comes from one language file (`app/lang/en.txt`), so the app can be translated; it ships in English.
 
 ![Edit mode with the demo show](docs/images/edit-mode.png)
 

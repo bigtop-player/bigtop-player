@@ -3,6 +3,7 @@
 #include "PadEditor.h"
 
 #include "bigtop/ShowEdits.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -23,7 +24,7 @@ PadEditor::PadEditor(ShowSession& session)
     title_.setFont(juce::FontOptions(20.0f, juce::Font::bold));
     title_.setMinimumHorizontalScale(0.6f);
     hint_.setColour(juce::Label::textColourId, juce::Colours::grey);
-    hint_.setText("(the trim applies to every step and pad using this file)", juce::dontSendNotification);
+    hint_.setText(tr("(the trim applies to every step and pad using this file)"), juce::dontSendNotification);
     close_.setWantsKeyboardFocus(false);
     clear_.setWantsKeyboardFocus(false);
     close_.onClick = [this] {
@@ -38,7 +39,7 @@ PadEditor::PadEditor(ShowSession& session)
         // mode refuses never fades the pad.
         if (allowed(session_.mode(), Action::AssignPad) &&
             !session_.controller().fadeOutSound(kPadKeyBase + static_cast<VoiceKey>(index_), kPadStopSeconds)) {
-            session_.flash("Engine busy, press Clear pad again");
+            session_.flash(tr("Engine busy, press Clear pad again"));
             return;
         }
         edit(Action::AssignPad, [](Show&, Pad& p) {
@@ -88,13 +89,13 @@ PadEditor::PadEditor(ShowSession& session)
         const char* refused = nullptr;
         edit(Action::EditStructure, [&](Show&, Pad& p) {
             if (p.endSeconds && v >= *p.endSeconds) {
-                refused = "Start must be before End";
+                refused = NEEDS_TRANS("Start must be before End");
                 return false;
             }
             p.startSeconds = v;
             return true;
         });
-        if (refused != nullptr) session_.flash(refused);
+        if (refused != nullptr) session_.flash(tr(refused));
         refresh();
     };
     end_.setAllowEmpty(true);  // empty = play to the end of the file
@@ -102,13 +103,13 @@ PadEditor::PadEditor(ShowSession& session)
         const char* refused = nullptr;
         edit(Action::EditStructure, [&](Show&, Pad& p) {
             if (v <= p.startSeconds) {
-                refused = "End must be after Start";
+                refused = NEEDS_TRANS("End must be after Start");
                 return false;
             }
             p.endSeconds = v;
             return true;
         });
-        if (refused != nullptr) session_.flash(refused);
+        if (refused != nullptr) session_.flash(tr(refused));
         refresh();
     };
     end_.onClear = [this] {
@@ -221,15 +222,15 @@ void PadEditor::refresh() {
         return;
     }
     const auto& show = session_.controller().show();
-    title_.setText("Pad " + juce::String(index_ + 1), juce::dontSendNotification);
+    title_.setText(tr("Pad %1").replace("%1", juce::String(index_ + 1)), juce::dontSendNotification);
 
-    juce::String file = "No sound: drop an audio file on the pad (Edit mode)";
+    juce::String file = tr("No sound: drop an audio file on the pad (Edit mode)");
     double trimDb = 0.0;
     if (p->file) {
-        file = "(file missing)";
+        file = tr("(file missing)");
         for (const auto& f : show.files)
             if (f.id == *p->file) {
-                file = "Sound:  " + juce::File(text(f.path)).getFileName();
+                file = tr("Sound:  ") + juce::File(text(f.path)).getFileName();
                 trimDb = f.trimDb;
             }
     }

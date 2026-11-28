@@ -539,6 +539,73 @@ TEST_CASE("Only one file check runs at a time") {
     app.waitUntil([&] { return !app.session().fileCheckRunning(); });
 }
 
+TEST_CASE("A file check that hangs raises a banner and the next check still runs") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    const int before = app.fileChecks();
+    app.holdFileChecks(true);
+    app.session().checkFilesNow();
+    app.waitUntil([&] { return app.fileChecks() == before + 1; });
+    clock.advance(ShowSession::kCheckHungMs);
+    app.tick();
+    const auto a = app.session().currentAlert();
+    REQUIRE(a.has_value());
+    CHECK(a->text == "File check not answering (slow or hung disk?)");
+    clock.advance(ShowSession::kFileCheckMs);
+    app.tick();
+    app.waitUntil([&] { return app.fileChecks() == before + 2; });
+    CHECK(app.fileChecks() == before + 2);
+    // While the disk stays hung the banner stays, past its usual few seconds, and Show check says so.
+    clock.advance(ShowSession::kAlertMs + 1000);
+    app.tick();
+    const auto still = app.session().currentAlert();
+    REQUIRE(still.has_value());
+    CHECK(still->text == "File check not answering (slow or hung disk?)");
+    const auto report = app.session().checkReport();
+    CHECK(std::find(report.begin(), report.end(), juce::String("File check not answering (slow or hung disk?)")) != report.end());
+    app.holdFileChecks(false);
+    app.waitUntil([&] { return app.session().fileChecksInFlight() == 0; });
+}
+
+TEST_CASE("The late answer of a hung file check is dropped") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    runFileCheck(app, clock);  // baseline
+    REQUIRE(app.session().showDir().getChildFile("audio/sound2.flac").deleteFile());
+    app.holdFileChecks(true);
+    const int before = app.fileChecks();
+    app.session().checkFilesNow();
+    app.waitUntil([&] { return app.fileChecks() == before + 1; });
+    clock.advance(ShowSession::kCheckHungMs);
+    app.tick();  // given up on; the next check waits a whole interval
+    app.holdFileChecks(false);
+    app.waitUntil([&] { return app.session().fileChecksInFlight() == 0; });
+    app.pumpMessages(200);  // the late answer arrives
+    CHECK_FALSE(app.session().fileProblem(2));
+    runFileCheck(app, clock);  // a check of its own reports it
+    CHECK(app.session().fileProblem(2));
+}
+
+TEST_CASE("A new show's file checks run while the old show's check hangs") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    app.holdFileChecks(true);
+    const int before = app.fileChecks();
+    app.session().checkFilesNow();
+    app.waitUntil([&] { return app.fileChecks() == before + 1; });
+    std::string error;
+    TempDir other;
+    REQUIRE(app.session().createNew(other.dir.getChildFile("Other show"), error));
+    app.session().checkFilesNow();
+    app.waitUntil([&] { return app.fileChecks() == before + 2; });
+    CHECK(app.fileChecks() == before + 2);
+    app.holdFileChecks(false);
+    app.waitUntil([&] { return app.session().fileChecksInFlight() == 0; });
+}
+
 TEST_CASE("A file check result for an old show is dropped") {
     ManualClock clock;
     TestApp app(threeSoundSteps());
@@ -595,6 +662,28 @@ TEST_CASE("A failed import is retried from its kept original, from the row's Ret
     CHECK(app.session().importError(2).isEmpty());
     app.waitHeads();
     CHECK(app.session().sources().fileUsable(2));
+}
+
+// A non-empty folder where the old file was cannot be deleted: it stands in for a locked or failing disk.
+TEST_CASE("Retry whose old file cannot be deleted reports it as the import error") {
+    ManualClock clock;
+    Show show = threeSoundSteps();
+    show.files[1].sourcePath = "sources/b.flac";
+    TestApp app(show);
+    app.waitHeads();
+    const auto dir = app.session().showDir();
+    const auto original = dir.getChildFile("sources/b.flac");
+    REQUIRE(original.getParentDirectory().createDirectory().wasOk());
+    REQUIRE(dir.getChildFile("audio/sound1.flac").copyFileTo(original));
+    runFileCheck(app, clock);  // baseline
+    const auto target = dir.getChildFile("audio/sound2.flac");
+    REQUIRE(target.deleteFile());
+    REQUIRE(target.getChildFile("keep.txt").create().wasOk());
+    runFileCheck(app, clock);
+    REQUIRE(app.session().fileProblem(2));
+    REQUIRE(app.session().retryImport(2));  // the delete is the import thread's job
+    app.waitUntil([&] { return !app.session().importing(2); });
+    CHECK(app.session().importError(2).startsWith("The old file is in use"));
 }
 
 TEST_CASE("Retry without a kept original says so") {

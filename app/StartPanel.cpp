@@ -3,6 +3,7 @@
 #include "StartPanel.h"
 
 #include "bigtop/io/ShowArchive.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -43,8 +44,8 @@ StartPanel::StartPanel(ShowSession& session, std::function<void()> onOpened)
         // Outside Edit the panel cannot be reached, but ask the table anyway (one source of truth).
         if (!session_.isOpen() || !session_.allowed(Action::SwitchShow)) return;
         // A file still converting has no FLAC yet: the zip would miss it.
-        if (session_.importsRunning()) return note("Wait until the imports have finished, then export.", true);
-        chooser_ = std::make_unique<juce::FileChooser>("Choose the folder for the exported ZIP",
+        if (session_.importsRunning()) return note(tr("Wait until the imports have finished, then export."), true);
+        chooser_ = std::make_unique<juce::FileChooser>(tr("Choose the folder for the exported ZIP"),
                                                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
         chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                               [this](const juce::FileChooser& fc) {
@@ -54,13 +55,13 @@ StartPanel::StartPanel(ShowSession& session, std::function<void()> onOpened)
     import_.onClick = [this] {
         if (session_.isOpen() && !session_.allowed(Action::SwitchShow)) return;
         chooser_ = std::make_unique<juce::FileChooser>(
-            "Choose the show ZIP (.bigtop.zip)", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.zip");
+            tr("Choose the show ZIP (.bigtop.zip)"), juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.zip");
         chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this](const juce::FileChooser& fc) {
                                   const auto zip = fc.getResult();
                                   if (zip == juce::File()) return;  // cancelled
                                   chooser2_ = std::make_unique<juce::FileChooser>(
-                                      "Choose an empty folder to unpack the show into",
+                                      tr("Choose an empty folder to unpack the show into"),
                                       juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
                                   chooser2_->launchAsync(
                                       juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
@@ -79,13 +80,13 @@ StartPanel::StartPanel(ShowSession& session, std::function<void()> onOpened)
 void StartPanel::visibilityChanged() {
     back_.setVisible(session_.isOpen());
     export_.setVisible(session_.isOpen());  // it exports the open show
-    if (session_.isOpen()) back_.setButtonText("Back to " + session_.status().showName);
+    if (session_.isOpen()) back_.setButtonText(tr("Back to %1").replace("%1", session_.status().showName));
     resized();
 }
 
 void StartPanel::choose(bool createNew) {
     // A show is a folder, not a file: the titles say so (show files travel as zips through Export / Import).
-    const auto title = createNew ? "Choose an empty folder for the new show" : "Choose the show folder";
+    const auto title = createNew ? tr("Choose an empty folder for the new show") : tr("Choose the show folder");
     chooser_ = std::make_unique<juce::FileChooser>(title, session_.browseStart());
     chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                           [this, createNew](const juce::FileChooser& fc) {
@@ -124,19 +125,20 @@ void StartPanel::exportTo(const juce::File& folder) {
     const auto show = session_.controller().show();  // a copy: later edits must not change it under the worker
     const auto zip = folder.getChildFile(io::archiveName(dir.getFileName(), juce::Time::getCurrentTime()));
     restore_.setVisible(false);
-    note("Exporting to " + zip.getFullPathName() + " ...", false);
+    note(tr("Exporting to %1 ...").replace("%1", zip.getFullPathName()), false);
     setBusy(true);
     pool_.addJob([dir, show, zip, self = juce::Component::SafePointer<StartPanel>(this)] {
         const auto r = io::exportShow(dir, show, zip);
         juce::MessageManager::callAsync([self, r, zip] {
             if (self == nullptr) return;
             self->setBusy(false);
-            if (!r.ok) return self->note("Export failed: " + juce::String(r.error), true);
-            if (r.omitted.empty()) return self->note("Exported: " + zip.getFullPathName(), false);
+            if (!r.ok) return self->note(tr("Export failed: ") + juce::String(r.error), true);
+            if (r.omitted.empty()) return self->note(tr("Exported: ") + zip.getFullPathName(), false);
             juce::StringArray names;
             for (const auto& p : r.omitted) names.add(juce::String::fromUTF8(p.c_str()));
-            self->note("Exported, but " + juce::String(static_cast<int>(r.omitted.size())) + " audio file(s) are missing and not in the ZIP: " +
-                           names.joinIntoString(", "),
+            self->note(tr("Exported, but %1 audio file(s) are missing and not in the ZIP: %2")
+                           .replace("%1", juce::String(static_cast<int>(r.omitted.size())))
+                           .replace("%2", names.joinIntoString(", ")),
                        true);
         });
     });
@@ -144,20 +146,20 @@ void StartPanel::exportTo(const juce::File& folder) {
 
 void StartPanel::importFrom(const juce::File& zip, const juce::File& emptyDir) {
     restore_.setVisible(false);
-    note("Importing " + zip.getFileName() + " ...", false);
+    note(tr("Importing %1 ...").replace("%1", zip.getFileName()), false);
     setBusy(true);
     pool_.addJob([zip, emptyDir, self = juce::Component::SafePointer<StartPanel>(this)] {
         const auto r = io::importShow(zip, emptyDir);
         juce::MessageManager::callAsync([self, r, emptyDir] {
             if (self == nullptr) return;
             self->setBusy(false);
-            if (!r.ok) return self->note("Import failed: " + juce::String(r.error), true);
+            if (!r.ok) return self->note(tr("Import failed: ") + juce::String(r.error), true);
             // Opening also starts the conversion of the FLACs the zip left out.
             std::string error;
             if (self->session_.open(emptyDir, error, nullptr))
                 self->opened();
             else
-                self->note("Unpacked to " + emptyDir.getFullPathName() + ", but it did not open: " + juce::String(error), true);
+                self->note(fill(tr("Unpacked to %1, but it did not open: %2"), {emptyDir.getFullPathName(), juce::String(error)}), true);
         });
     });
 }
@@ -170,7 +172,7 @@ void StartPanel::opened() {
 }
 
 void StartPanel::showMissing(const juce::String& path) {
-    note("'" + juce::File(path).getFileName() + "' was not found at " + path, true);
+    note(fill(tr("'%1' was not found at %2"), {juce::File(path).getFileName(), path}), true);
 }
 
 void StartPanel::showFailure(const juce::File& dir, const std::string& error, std::vector<juce::File> backups) {
@@ -180,7 +182,7 @@ void StartPanel::showFailure(const juce::File& dir, const std::string& error, st
     restore_.setVisible(!backups.empty());
     if (!backups.empty()) {
         backup_ = backups.front();  // newest loadable
-        restore_.setButtonText("Restore backup from " + backupTimeText(backup_));
+        restore_.setButtonText(tr("Restore backup from %1").replace("%1", backupTimeText(backup_)));
     }
 }
 

@@ -11,6 +11,7 @@
 #include <juce_core/juce_core.h>
 
 #include "bigtop/io/ShowFolder.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -90,7 +91,7 @@ constexpr juce::uint32 modeColour(ShowMode mode) noexcept {
 /// @param mode The mode.
 /// @return "EDIT", "REHEARSAL" or "SHOW".
 constexpr const char* modeName(ShowMode mode) noexcept {
-    return mode == ShowMode::Show ? "SHOW" : mode == ShowMode::Rehearsal ? "REHEARSAL" : "EDIT";
+    return mode == ShowMode::Show ? NEEDS_TRANS("SHOW") : mode == ShowMode::Rehearsal ? NEEDS_TRANS("REHEARSAL") : NEEDS_TRANS("EDIT");
 }
 
 static_assert(modeColour(ShowMode::Edit) != modeColour(ShowMode::Rehearsal) &&

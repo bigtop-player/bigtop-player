@@ -17,6 +17,7 @@
 
 #include "NumberField.h"
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -60,8 +61,8 @@ private:
 
     ShowSession& session_;
     int index_ = -1;
-    juce::Label title_, fileLabel_, nameLabel_{{}, "Name"}, levelLabel_{{}, "Level"}, trimLabel_{{}, "File trim"}, startLabel_{{}, "Start"}, endLabel_{{}, "End"}, hint_;
-    juce::TextButton close_{"Close"}, clear_{"Clear pad"};
+    juce::Label title_, fileLabel_, nameLabel_{{}, tr("Name")}, levelLabel_{{}, tr("Level")}, trimLabel_{{}, tr("File trim")}, startLabel_{{}, tr("Start")}, endLabel_{{}, tr("End")}, hint_;
+    juce::TextButton close_{tr("Close")}, clear_{tr("Clear pad")};
     juce::TextEditor name_;
     NumberField level_, trim_, start_, end_;  // start/end: the pad's range in the file, Edit mode only
 };

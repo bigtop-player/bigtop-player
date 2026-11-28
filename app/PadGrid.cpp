@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "RunningSounds.h"  // splitTime
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -158,11 +159,11 @@ void PadGrid::paintCells(juce::Graphics& g) {
             const FileId file = *pad->file;
             if (session_.importing(file)) {
                 const auto p = session_.importProgress(file);
-                status = p ? "importing " + juce::String(juce::roundToInt(*p * 100.0f)) + "%"
-                           : juce::String::fromUTF8("importing\xe2\x80\xa6");
+                status = p ? tr("importing ") + juce::String(juce::roundToInt(*p * 100.0f)) + "%"
+                           : tr("importing\xe2\x80\xa6");
                 if (p) progress = *p;  // the progress line along the bottom, as for a playing pad
             } else if (!session_.sources().fileUsable(file) || session_.fileProblem(file)) {
-                status = session_.importError(file).isNotEmpty() ? "import failed" : "missing file";
+                status = session_.importError(file).isNotEmpty() ? tr("import failed") : tr("missing file");
                 statusColour = kRed;
             } else if (voice != nullptr) {
                 const auto pt = padTime(session_.sources().fileLengthFrames(file), pad->startSeconds, pad->endSeconds,
@@ -194,7 +195,7 @@ void PadGrid::paintCells(juce::Graphics& g) {
         g.setColour(assigned ? juce::Colours::white : juce::Colours::grey);
         g.setFont(juce::FontOptions(16.0f, juce::Font::bold));
         const auto label = labelOf(i);
-        g.drawFittedText(label.isNotEmpty() ? label : juce::String("(empty)"), inner.removeFromTop(inner.getHeight() * 2 / 3),
+        g.drawFittedText(label.isNotEmpty() ? label : tr("(empty)"), inner.removeFromTop(inner.getHeight() * 2 / 3),
                          juce::Justification::centred, 2, 0.7f);
         if (status.isNotEmpty()) {
             g.setColour(statusColour);
@@ -215,8 +216,8 @@ void PadGrid::tapped(int index) {
     if (!session_.controller().triggerPad(index)) {
         const auto& pads = session_.controller().show().pads;
         const bool assigned = static_cast<size_t>(index) < pads.size() && pads[static_cast<size_t>(index)].file.has_value();
-        session_.flash(assigned ? "Pad cannot play (file not ready or engine busy)"
-                                : "Pad is empty: drop an audio file on it in Edit mode");
+        session_.flash(assigned ? tr("Pad cannot play (file not ready or engine busy)")
+                                : tr("Pad is empty: drop an audio file on it in Edit mode"));
     }
 }
 
@@ -226,7 +227,7 @@ void PadGrid::filesDropped(const juce::StringArray& files, int x, int y) {
     if (!session_.isOpen() || files.isEmpty()) return;
     const int index = padAt(x, y);
     if (index < 0) return;
-    if (files.size() > 1) session_.flash("A pad holds one sound: only " + juce::File(files[0]).getFileName() + " was used");
+    if (files.size() > 1) session_.flash(tr("A pad holds one sound: only %1 was used").replace("%1", juce::File(files[0]).getFileName()));
     session_.importToPad(juce::File(files[0]), index);
 }
 

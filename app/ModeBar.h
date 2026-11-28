@@ -15,6 +15,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Mode.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -107,7 +108,7 @@ private:
     juce::uint32 holdStartMs_ = 0;
     // A tap (not a hold) picks on release inside the button, like a normal button.
     bool tapPending_ = false;
-    juce::ToggleButton details_{"Details"};  // the step list's Details lines; a viewing preference, any mode
+    juce::ToggleButton details_{tr("Details")};  // the step list's Details lines; a viewing preference, any mode
     std::array<Button, 3> buttons_{Button(*this, ShowMode::Edit), Button(*this, ShowMode::Rehearsal),
                                    Button(*this, ShowMode::Show)};
 };

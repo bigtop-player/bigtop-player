@@ -13,6 +13,7 @@
 #include "Pointer.h"
 #include "bigtop/io/Waveform.h"
 #include "UiClock.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -195,7 +196,7 @@ public:
         }
         bar_.onSeek = [this](int64_t frame) {
             if (!controller_.seek(key_, static_cast<double>(frame) / io::kEngineSampleRate))
-                session_.flash("Engine busy, press again");
+                session_.flash(tr("Engine busy, press again"));
         };
         addAndMakeVisible(bar_);
         fader_.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -226,7 +227,7 @@ public:
             // The engine and the show change together (ShowSession::keepFader); the fader follows the engine's 0 dB.
             // The stored level must equal what is heard: not while a finger is on the fader or a move is unsent.
             if (pointerDown(fader_) || unsent_) {
-                session_.flash("Fader still moving, press Keep again");
+                session_.flash(tr("Fader still moving, press Keep again"));
                 return;
             }
             if (session_.keepFader(key_)) resetFader();
@@ -267,7 +268,7 @@ public:
         // so name, range and waveform stay until the sound ends.
         if (const Step* now = findStep(controller_.show(), key_)) lastStep_ = *now;
         const Step* step = lastStep_ ? &*lastStep_ : nullptr;
-        name_.setText(step != nullptr ? juce::String::fromUTF8(step->name.c_str()) : juce::String("(removed step)"),
+        name_.setText(step != nullptr ? juce::String::fromUTF8(step->name.c_str()) : tr("(removed step)"),
                       juce::dontSendNotification);
         // The bar spans start point to end point (the loop range for a loop). A removed
         // step has no range, so its bar is inert and the times count from the file start.
@@ -289,9 +290,9 @@ public:
         bar_.setPosition(v.positionFrame);
         elapsed_.setText(formatMinutesSeconds(v.positionFrame - start), juce::dontSendNotification);
         if (v.pending) {
-            remaining_.setText("delay", juce::dontSendNotification);
+            remaining_.setText(tr("delay"), juce::dontSendNotification);
         } else if (loop) {
-            remaining_.setText("loop", juce::dontSendNotification);
+            remaining_.setText(tr("loop"), juce::dontSendNotification);
         } else if (end > start) {
             const MinSec t = splitTime(end - v.positionFrame);
             remaining_.setText(juce::String::fromUTF8("\xe2\x88\x92") + juce::String(t.minutes) + ":" +
@@ -307,7 +308,7 @@ public:
                 tcText = "TC " + juce::String::formatted("%02d:%02d:%02d:%02d", tc->h, tc->m, tc->s, tc->f);
         tc_.setText(tcText, juce::dontSendNotification);
         // A second tap during the fade stops at once (mirrors Fade out all), so the button says what the tap does.
-        fade_.setButtonText(fadeActive() ? "Stop" : "Fade");
+        fade_.setButtonText(fadeActive() ? tr("Stop") : tr("Fade"));
         // Keep only makes sense with the fader away from 0 dB (and not at the -inf stop, which cannot be stored);
         // Edit follows the mode table and needs a step to edit.
         const ShowMode mode = session_.mode();
@@ -372,7 +373,7 @@ private:
             ok = controller_.fadeOutSound(key_, seconds);
             if (ok) fadeUntilMs_ = uiMs() + static_cast<juce::uint32>(seconds * 1000.0);
         }
-        if (!ok) session_.flash("Engine busy, press again");
+        if (!ok) session_.flash(tr("Engine busy, press again"));
     }
 
     void send(double db) {
@@ -392,7 +393,7 @@ private:
     std::optional<Step> lastStep_;  // the step as last seen in the show
     PositionBar bar_;
     juce::Slider fader_;
-    juce::TextButton fade_{"Fade"}, keep_{"Keep"}, edit_{"Edit"};
+    juce::TextButton fade_{tr("Fade")}, keep_{tr("Keep")}, edit_{tr("Edit")};
 };
 
 RunningSounds::RunningSounds(ShowSession& session) : session_(session) {}
@@ -428,7 +429,7 @@ void RunningSounds::paint(juce::Graphics& g) {
     if (!rows_.empty()) return;
     g.setColour(juce::Colours::grey);
     g.setFont(juce::FontOptions(16.0f));
-    g.drawText("Nothing playing", getLocalBounds().withTrimmedLeft(12), juce::Justification::centredLeft);
+    g.drawText(tr("Nothing playing"), getLocalBounds().withTrimmedLeft(12), juce::Justification::centredLeft);
 }
 
 void RunningSounds::moveFaderForScreenshot(VoiceKey key, double db) {

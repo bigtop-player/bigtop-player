@@ -163,7 +163,13 @@ TestApp::TestApp(const Show& show, int width, int height) {
     tick(2);
 }
 
-TestApp::~TestApp() { main_.reset(); }
+TestApp::~TestApp() {
+    // Check threads are detached and the hook writes into this TestApp: let every one finish first.
+    holdChecks_ = false;
+    if (main_ != nullptr)
+        for (int i = 0; i < 1000 && session().fileChecksInFlight() > 0; ++i) juce::Thread::sleep(2);
+    main_.reset();
+}
 
 MainComponent& TestApp::main() { return *main_; }
 

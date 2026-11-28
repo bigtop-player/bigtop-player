@@ -11,6 +11,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "Language.h"
 #include "MainComponent.h"
 #include "Screenshots.h"
 
@@ -51,6 +52,7 @@ public:
     const juce::String getApplicationName() override { return "Bigtop Player"; }
     const juce::String getApplicationVersion() override { return BIGTOP_VERSION; }  // from CMake, with the tag's suffix
     void initialise(const juce::String&) override {
+        bigtop::app::loadLanguage();  // before any window: their texts are read as they are built
 #if JUCE_WINDOWS
         // The Art-Net sender sleeps ~1 ms between passes; Windows would round that up to ~15 ms,
         // which is jitter of almost half a frame at 30 fps. Held for the whole run.

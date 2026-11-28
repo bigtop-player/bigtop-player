@@ -15,6 +15,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "ShowSession.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -60,7 +61,7 @@ private:
     ShowSession& session_;
     std::function<void()> onOpened_;
     juce::Label title_, error_;
-    juce::TextButton new_{"New show"}, open_{"Open show"}, export_{"Export show..."}, import_{"Import show..."}, restore_, back_;
+    juce::TextButton new_{tr("New show")}, open_{tr("Open show")}, export_{tr("Export show...")}, import_{tr("Import show...")}, restore_, back_;
     std::unique_ptr<juce::FileChooser> chooser_;   // kept alive while the async chooser runs
     std::unique_ptr<juce::FileChooser> chooser2_;  // second pick of an import (a chooser must not be replaced inside its own callback)
     juce::File failedDir_;

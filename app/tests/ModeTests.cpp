@@ -636,6 +636,24 @@ TEST_CASE("Quit in Show mode asks first, and Cancel keeps the app") {
     CHECK(quit);
 }
 
+TEST_CASE("Quit while a sound plays asks first, in every mode") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    bool quit = false;
+    AppTestAccess::onQuitConfirmed(app.main()) = [&] { quit = true; };
+    AppTestAccess::go(app.main());
+    app.audio(2);
+    REQUIRE(app.session().snapshot().numVoices > 0);
+    CHECK_FALSE(app.main().quitRequested());  // Edit mode, the window's close button
+    auto* box = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+    REQUIRE(box != nullptr);
+    CHECK(box->getHelpText() == "Sounds are playing. Quit Bigtop Player?");
+    box->exitModalState(0);  // Cancel
+    app.pumpMessages(50);
+    CHECK_FALSE(quit);
+}
+
 TEST_CASE("Quit in Edit mode goes ahead") {
     const ManualClock clock;
     TestApp app(threeSoundSteps());

@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "bigtop/ShowEdits.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -159,7 +160,7 @@ void StepEditor::refresh() {
     }
     const auto& show = session_.controller().show();
     const int index = stepIndex();
-    title_.setText("Step " + juce::String(index + 1) + "  \"" + text(show.steps[static_cast<size_t>(index)].name) + "\"",
+    title_.setText(tr("Step %1  \"%2\"").replace("%1", juce::String(index + 1)).replace("%2", text(show.steps[static_cast<size_t>(index)].name)),
                    juce::dontSendNotification);
     const int width = view_.getMaximumVisibleWidth();
     auto sig = signature();
@@ -225,7 +226,7 @@ void StepEditor::addNumber(const juce::String& label, const Spec& spec, int x, i
             refused = set(show, st, v);
             return refused == nullptr;
         });
-        if (refused != nullptr) session_.flash(refused);
+        if (refused != nullptr) session_.flash(tr(refused));
         pull(true);  // the stored value, whether or not the edit went through
     };
     nf.onCommit = [apply](double v) { apply(v); };
@@ -262,7 +263,7 @@ void StepEditor::addChangeRow(StepId target, int row) {
     const Step& st = *step();
     const int at = indexOfId(show, target);
     const bool structure = allowed(session_.mode(), Action::EditStructure);
-    labelAt(at >= 0 ? stepLabel(show, at) : juce::String("(deleted step)"), 0, content_.getWidth());
+    labelAt(at >= 0 ? stepLabel(show, at) : tr("(deleted step)"), 0, content_.getWidth());
     y_ += kRow;
 
     const Change* current = findChange(st, target);
@@ -270,11 +271,11 @@ void StepEditor::addChangeRow(StepId target, int row) {
     // The default button names what "everything else" will do to this sound.
     const auto defaultText = [this] {
         const Step* s = step();
-        return s != nullptr && s->others.kind == ChangeKind::FadeOut ? "default: fade out " + seconds(s->others.seconds)
-                                                                      : juce::String("default: keep");
+        return s != nullptr && s->others.kind == ChangeKind::FadeOut ? tr("default: fade out ") + seconds(s->others.seconds)
+                                                                      : tr("default: keep");
     };
     radioRow(
-        {{defaultText(), 40}, {"keep", 17}, {"to level", 22}, {"fade out", 21}}, choiceOf(current), 100 + row, structure,
+        {{defaultText(), 40}, {tr("keep"), 17}, {tr("to level"), 22}, {tr("fade out"), 21}}, choiceOf(current), 100 + row, structure,
         [this, target](int choice) {
             edit(Action::EditStructure, [&](Show& sh, Step& s) {
                 const Change* old = findChange(s, target);
@@ -299,7 +300,7 @@ void StepEditor::addChangeRow(StepId target, int row) {
                                                                                            : sh.settings.defaultFadeSeconds,
                                            0.0, kEditMaxSeconds);
                 if (!setChange(s, c)) {
-                    session_.flash("At most " + juce::String(kMaxChanges) + " changes per step");
+                    session_.flash(tr("At most %1 changes per step").replace("%1", juce::String(kMaxChanges)));
                     return false;
                 }
                 return true;
@@ -324,19 +325,19 @@ void StepEditor::addChangeRow(StepId target, int row) {
                     },
                     [target, level](Show&, Step& s, std::optional<double> v) -> const char* {
                         const Change* c = findChange(s, target);
-                        if (c == nullptr || !v) return "That sound has no change here any more";
+                        if (c == nullptr || !v) return NEEDS_TRANS("That sound has no change here any more");
                         Change n = *c;
                         (level ? n.levelDb : n.seconds) = *v;
-                        return setChange(s, n) ? nullptr : "The change could not be stored";
+                        return setChange(s, n) ? nullptr : NEEDS_TRANS("The change could not be stored");
                     }};
     };
     if (current != nullptr && current->kind == ChangeKind::Level) {
         addNumber("", changeField(true), 0, 0, 190);
-        labelAt("in", 194, 28);
+        labelAt(tr("in"), 194, 28);
         addNumber("", changeField(false), 224, 0, 190);
         y_ += kRow + kGap;
     } else if (current != nullptr && current->kind == ChangeKind::FadeOut) {
-        labelAt("fade out in", 0, 110);
+        labelAt(tr("fade out in"), 0, 110);
         addNumber("", changeField(false), 112, 0, 190);
         y_ += kRow + kGap;
     }
@@ -360,12 +361,12 @@ void StepEditor::rebuild(const juce::String& sig) {
     // Name and note.
     const auto textRow = [&](const char* label, std::function<std::string&(Step&)> member, const char* id = "",
                              const char* hint = "") {
-        labelAt(label, 0, 70);
+        labelAt(tr(label), 0, 70);
         auto& e = adopt(content_, owned_, std::make_unique<juce::TextEditor>());
         e.setBounds(72, y_, width - 72, kRow);
         e.setInputRestrictions(200);
         e.setComponentID(id);
-        e.setTextToShowWhenEmpty(hint, juce::Colours::grey);
+        e.setTextToShowWhenEmpty(tr(hint), juce::Colours::grey);
         e.setEnabled(structure);
         const auto pull = [this, &e, member](bool force) {
             const Step* s = step();
@@ -393,54 +394,54 @@ void StepEditor::rebuild(const juce::String& sig) {
         pull(true);
         y_ += kRow + kGap;
     };
-    textRow("Name", [](Step& s) -> std::string& { return s.name; });
-    textRow("Note", [](Step& s) -> std::string& { return s.note; });
+    textRow(NEEDS_TRANS("Name"), [](Step& s) -> std::string& { return s.name; });
+    textRow(NEEDS_TRANS("Note"), [](Step& s) -> std::string& { return s.note; });
     if (st.sound)
-        textRow("Ontime", [](Step& s) -> std::string& { return s.sound->ontimeCue; }, "ontimeCue",
-                "cue, as in Ontime's Cue column");
+        textRow(NEEDS_TRANS("Ontime"), [](Step& s) -> std::string& { return s.sound->ontimeCue; }, "ontimeCue",
+                NEEDS_TRANS("cue, as in Ontime's Cue column"));
 
     // The sound.
     if (st.sound) {
-        juce::String file = "(file missing)";
+        juce::String file = tr("(file missing)");
         for (const auto& f : show.files)
             if (f.id == st.sound->file) file = juce::File(text(f.path)).getFileName();
-        labelAt("Sound:  " + file, 0, width);
+        labelAt(tr("Sound:  ") + file, 0, width);
         y_ += kRow;
         using F = NumberField::Format;
         const auto soundNumber = [&](const char* label, F f, double step, double lo, double hi, Action a, bool optional,
                                      std::function<std::optional<double>(const Sound&, const Show&)> get,
                                      std::function<const char*(Sound&, Show&, std::optional<double>)> set) {
-            addNumber(label,
+            addNumber(tr(label),
                       Spec{f, step, lo, hi, a, optional,
                            [get](const Show& sh, const Step& s) { return s.sound ? get(*s.sound, sh) : std::nullopt; },
                            [set](Show& sh, Step& s, std::optional<double> v) -> const char* {
-                               return s.sound ? set(*s.sound, sh, v) : "This step has no sound";
+                               return s.sound ? set(*s.sound, sh, v) : NEEDS_TRANS("This step has no sound");
                            }});
             y_ += kRow + kGap;
         };
         soundNumber(
-            "Level", F::Db, 0.5, kEditLevelMinDb, kEditLevelMaxDb, Action::EditValue, false,
+            NEEDS_TRANS("Level"), F::Db, 0.5, kEditLevelMinDb, kEditLevelMaxDb, Action::EditValue, false,
             [](const Sound& s, const Show&) { return std::optional<double>(s.levelDb); },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
                 s.levelDb = *v;
                 return nullptr;
             });
         soundNumber(
-            "Fade in", F::Seconds, 0.5, 0.0, kEditMaxSeconds, Action::EditValue, false,
+            NEEDS_TRANS("Fade in"), F::Seconds, 0.5, 0.0, kEditMaxSeconds, Action::EditValue, false,
             [](const Sound& s, const Show&) { return std::optional<double>(s.fadeInSeconds); },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
                 s.fadeInSeconds = *v;
                 return nullptr;
             });
         soundNumber(
-            "Start delay", F::Seconds, 0.5, 0.0, kEditMaxSeconds, Action::EditValue, false,
+            NEEDS_TRANS("Start delay"), F::Seconds, 0.5, 0.0, kEditMaxSeconds, Action::EditValue, false,
             [](const Sound& s, const Show&) { return std::optional<double>(s.startDelaySeconds); },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
                 s.startDelaySeconds = *v;
                 return nullptr;
             });
 
-        auto& loop = adopt(content_, owned_, std::make_unique<juce::ToggleButton>("Loop"));
+        auto& loop = adopt(content_, owned_, std::make_unique<juce::ToggleButton>(tr("Loop")));
         loop.setBounds(0, y_, 160, kRow);
         loop.setEnabled(structure);
         loop.setWantsKeyboardFocus(false);
@@ -460,23 +461,23 @@ void StepEditor::rebuild(const juce::String& sig) {
         y_ += kRow + kGap;
 
         soundNumber(
-            "Start", F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, false,
+            NEEDS_TRANS("Start"), F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, false,
             [](const Sound& s, const Show&) { return std::optional<double>(s.startSeconds); },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
-                if (s.endSeconds && *v >= *s.endSeconds) return "Start must be before End";
+                if (s.endSeconds && *v >= *s.endSeconds) return NEEDS_TRANS("Start must be before End");
                 s.startSeconds = *v;
                 return nullptr;
             });
         soundNumber(
-            "End", F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, true,
+            NEEDS_TRANS("End"), F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, true,
             [](const Sound& s, const Show&) { return s.endSeconds; },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
-                if (v && *v <= s.startSeconds) return "End must be after Start";
+                if (v && *v <= s.startSeconds) return NEEDS_TRANS("End must be after Start");
                 s.endSeconds = v;  // empty = play to the end of the file
                 return nullptr;
             });
         soundNumber(
-            "Timecode", F::Timecode, 1.0, 0.0, 24.0 * 3600.0 * 30.0, Action::EditStructure, true,
+            NEEDS_TRANS("Timecode"), F::Timecode, 1.0, 0.0, 24.0 * 3600.0 * 30.0, Action::EditStructure, true,
             [](const Sound& s, const Show& sh) -> std::optional<double> {
                 if (!s.timecodeStart) return std::nullopt;
                 const auto& t = *s.timecodeStart;
@@ -488,12 +489,12 @@ void StepEditor::rebuild(const juce::String& sig) {
                     return nullptr;
                 }
                 const auto tc = toTimecode(static_cast<long long>(*v), sh.settings.timecodeFps);
-                if (tc.h > 23) return "Timecode must be below 24:00:00:00";
+                if (tc.h > 23) return NEEDS_TRANS("Timecode must be below 24:00:00:00");
                 s.timecodeStart = tc;
                 return nullptr;
             });
         // File trim lives in the file, shared by every step and pad that uses it.
-        addNumber("File trim",
+        addNumber(tr("File trim"),
                   Spec{F::Db, 0.5, kEditTrimMinDb, kEditTrimMaxDb, Action::EditValue, false,
                        [](const Show& sh, const Step& s) -> std::optional<double> {
                            if (!s.sound) return std::nullopt;
@@ -502,33 +503,33 @@ void StepEditor::rebuild(const juce::String& sig) {
                            return std::nullopt;
                        },
                        [](Show& sh, Step& s, std::optional<double> v) -> const char* {
-                           if (!s.sound || !v) return "This step has no sound";
+                           if (!s.sound || !v) return NEEDS_TRANS("This step has no sound");
                            for (auto& f : sh.files)
                                if (f.id == s.sound->file) {
                                    f.trimDb = *v;
                                    return nullptr;
                                }
-                           return "The sound's file is missing";
+                           return NEEDS_TRANS("The sound's file is missing");
                        }});
         y_ += kRow;
-        labelAt("(applies to every step and pad using this file)", 0, width, kHint);
+        labelAt(tr("(applies to every step and pad using this file)"), 0, width, kHint);
         y_ += kRow + kGap;
     } else {
-        labelAt("No sound: this step only changes other sounds.", 0, width, kHint);
+        labelAt(tr("No sound: this step only changes other sounds."), 0, width, kHint);
         y_ += kRow + kGap;
     }
 
     // Changes to sounds expected to be running here.
     const auto expected = controller.expectedRunningAt(index);
-    labelAt("Running sounds at this step (expected)", 0, width).setFont(juce::FontOptions(16.0f, juce::Font::bold));
+    labelAt(tr("Running sounds at this step (expected)"), 0, width).setFont(juce::FontOptions(16.0f, juce::Font::bold));
     y_ += kRow;
     const int stored = static_cast<int>(st.changes.size());
-    labelAt(juce::String(stored) + " of " + juce::String(kMaxChanges) + " changes" +
-                (stored >= kMaxChanges ? " - limit reached" : ""),
+    labelAt(tr("%1 of %2 changes").replace("%1", juce::String(stored)).replace("%2", juce::String(kMaxChanges)) +
+                (stored >= kMaxChanges ? tr(" - limit reached") : juce::String()),
             0, width, stored >= kMaxChanges ? juce::Colours::orange : kHint);
     y_ += kRow;
     if (expected.empty()) {
-        labelAt("None: nothing is expected to be running before this step.", 0, width, kHint);
+        labelAt(tr("None: nothing is expected to be running before this step."), 0, width, kHint);
         y_ += kRow + kGap;
     }
     int row = 0;
@@ -538,10 +539,10 @@ void StepEditor::rebuild(const juce::String& sig) {
     for (const Change& c : st.changes) {
         if (std::find(expected.begin(), expected.end(), c.target) != expected.end()) continue;
         const int at = indexOfId(show, c.target);
-        const juce::String what = c.kind == ChangeKind::Keep ? "keep" : c.kind == ChangeKind::Level ? "to level" : "fade out";
-        labelAt((at >= 0 ? stepLabel(show, at) : juce::String("deleted step")) + ": " + what + " (not running here)", 0,
+        const juce::String what = c.kind == ChangeKind::Keep ? tr("keep") : c.kind == ChangeKind::Level ? tr("to level") : tr("fade out");
+        labelAt((at >= 0 ? stepLabel(show, at) : tr("deleted step")) + ": " + what + tr(" (not running here)"), 0,
                 width - 110, kHint);
-        auto& remove = adopt(content_, owned_, std::make_unique<juce::TextButton>("Remove"));
+        auto& remove = adopt(content_, owned_, std::make_unique<juce::TextButton>(tr("Remove")));
         remove.setBounds(width - 106, y_, 106, kRow);
         remove.setEnabled(structure);
         remove.setWantsKeyboardFocus(false);
@@ -555,9 +556,9 @@ void StepEditor::rebuild(const juce::String& sig) {
     }
 
     // Everything else.
-    labelAt("Everything else:", 0, width);
+    labelAt(tr("Everything else:"), 0, width);
     y_ += kRow;
-    radioRow({{"keep", 1}, {"fade out in", 2}}, st.others.kind == ChangeKind::FadeOut ? 1 : 0, 99, structure,
+    radioRow({{tr("keep"), 1}, {tr("fade out in"), 2}}, st.others.kind == ChangeKind::FadeOut ? 1 : 0, 99, structure,
              [this](int choice) {
                  edit(Action::EditStructure, [&](Show& sh, Step& s) {
                      const auto kind = choice == 1 ? ChangeKind::FadeOut : ChangeKind::Keep;
@@ -589,14 +590,14 @@ void StepEditor::rebuild(const juce::String& sig) {
         if (s == nullptr) return;
         const auto& sh = session_.controller().show();
         juce::StringArray parts;
-        if (s->sound) parts.add(text(s->name) + " starts at GO + " + seconds(s->sound->startDelaySeconds));
+        if (s->sound) parts.add(fill(tr("%1 starts at GO + %2"), {text(s->name), seconds(s->sound->startDelaySeconds)}));
         for (const StepId id : expected) {
             const int at = indexOfId(sh, id);
             const Change* c = findChange(*s, id);
             const bool fades = c != nullptr ? c->kind == ChangeKind::FadeOut : s->others.kind == ChangeKind::FadeOut;
             if (fades && at >= 0)
-                parts.add(text(sh.steps[static_cast<size_t>(at)].name) + " is silent at " +
-                          seconds(c != nullptr ? c->seconds : s->others.seconds));
+                parts.add(fill(tr("%1 is silent at %2"), {text(sh.steps[static_cast<size_t>(at)].name),
+                                                   seconds(c != nullptr ? c->seconds : s->others.seconds)}));
         }
         overlap.setText(parts.joinIntoString(";  "), juce::dontSendNotification);
     });
@@ -604,7 +605,7 @@ void StepEditor::rebuild(const juce::String& sig) {
     y_ += kRow * 2 + kGap;
 
     // Delete step (Edit mode only; the permission table also guards the call).
-    auto& del = adopt(content_, owned_, std::make_unique<juce::TextButton>("Delete step"));
+    auto& del = adopt(content_, owned_, std::make_unique<juce::TextButton>(tr("Delete step")));
     del.setBounds(width - 160, y_, 160, kRow);
     del.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7a2b2b));
     del.setEnabled(allowed(mode, Action::Delete));

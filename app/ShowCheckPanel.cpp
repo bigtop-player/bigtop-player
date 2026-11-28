@@ -1,5 +1,6 @@
 // ShowCheckPanel.cpp: see ShowCheckPanel.h.
 #include "ShowCheckPanel.h"
+#include "Language.h"
 
 namespace bigtop::app {
 
@@ -15,7 +16,7 @@ void ShowCheckPanel::setLines(const std::vector<juce::String>& lines) {
 }
 
 juce::String ShowCheckPanel::shownText() const {
-    if (lines_.empty()) return "All clear";
+    if (lines_.empty()) return tr("All clear");
     juce::StringArray a;
     for (const auto& l : lines_) a.add(l);
     return a.joinIntoString("\n");
@@ -26,14 +27,14 @@ void ShowCheckPanel::paint(juce::Graphics& g) {
     auto r = getLocalBounds().reduced(16);
     g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-    g.drawText("Show check", r.removeFromTop(32), juce::Justification::centredLeft);
+    g.drawText(tr("Show check"), r.removeFromTop(32), juce::Justification::centredLeft);
     g.setFont(juce::FontOptions(14.0f));
     g.setColour(juce::Colours::lightgrey);
-    g.drawText("Tap to close", r.removeFromBottom(20), juce::Justification::centredRight);
+    g.drawText(tr("Tap to close"), r.removeFromBottom(20), juce::Justification::centredRight);
     g.setFont(juce::FontOptions(18.0f));
     if (lines_.empty()) {
         g.setColour(juce::Colour(0xff3fb950u));
-        g.drawText("All clear", r.removeFromTop(28), juce::Justification::centredLeft);
+        g.drawText(tr("All clear"), r.removeFromTop(28), juce::Justification::centredLeft);
         return;
     }
     g.setColour(juce::Colour(0xffff7b72u));
