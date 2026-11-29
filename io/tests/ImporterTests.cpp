@@ -424,22 +424,8 @@ constexpr const char* kPathSep = ":";
 constexpr const char* kFfmpegName = "ffmpeg";
 #endif
 
-// Sets PATH for one test and puts the old one back.
-struct ScopedPath {
-    juce::String old = juce::SystemStats::getEnvironmentVariable("PATH", {});
-    explicit ScopedPath(const juce::String& path) { set(path); }
-    ~ScopedPath() { set(old); }
-    static void set(const juce::String& v) {
-#if JUCE_WINDOWS
-        _putenv_s("PATH", v.toRawUTF8());
-#else
-        setenv("PATH", v.toRawUTF8(), 1);
-#endif
-    }
-};
-
-// The machine's ffmpeg, if any: the ffmpeg tests need it and are skipped without it.
-juce::File machineFfmpeg() { return findFfmpeg(juce::SystemStats::getEnvironmentVariable("PATH", {})); }
+// The machine's ffmpeg, if any, found where the importer looks: the ffmpeg tests need it and are skipped without it.
+juce::File machineFfmpeg() { return findFfmpeg(ffmpegSearchPath()); }
 }  // namespace
 
 TEST_CASE("isImportable accepts the formats ffmpeg converts") {
@@ -463,8 +449,8 @@ TEST_CASE("Without ffmpeg an m4a is refused with the install hint") {
     TempDir t;
     const auto src = t.dir.getChildFile("song.m4a"), dst = t.dir.getChildFile("out.flac");
     REQUIRE(src.replaceWithText("not audio"));
-    const ScopedPath none(t.dir.getFullPathName());
-    const auto r = convertToShowAudio(src, dst);
+    // A folder without ffmpeg, so the machine's ffmpeg (on PATH or, on macOS, in Homebrew's folders) is not found.
+    const auto r = convertToShowAudio(src, dst, {}, t.dir.getFullPathName());
     CHECK_FALSE(r.ok);
     CHECK(r.error == "Cannot read song.m4a: install ffmpeg to import this format");
     CHECK_FALSE(dst.exists());

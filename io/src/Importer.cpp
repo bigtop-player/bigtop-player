@@ -128,6 +128,14 @@ juce::File findFfmpeg(const juce::String& pathEnv) {
     return {};
 }
 
+juce::String ffmpegSearchPath() {
+    auto path = juce::SystemStats::getEnvironmentVariable("PATH", {});
+#if JUCE_MAC
+    path += ":/opt/homebrew/bin:/usr/local/bin";  // Homebrew's folders: an app started from Finder gets a short PATH
+#endif
+    return path;
+}
+
 std::string hashFile(const juce::File& file) {
     juce::FileInputStream in(file);
     if (!file.existsAsFile() || !in.openedOk()) return {};
@@ -153,8 +161,9 @@ juce::File chooseAudioTarget(const juce::File& audioDir, const juce::String& ste
 }
 
 // viaFfmpeg: may hand a file JUCE cannot read to ffmpeg (false for ffmpeg's own WAV, so it never loops).
+// searchPath: the folders to find ffmpeg in.
 static ImportResult convertImpl(const juce::File& source, const juce::File& target, const std::function<void(float)>& progress,
-                                bool viaFfmpeg) {
+                                bool viaFfmpeg, const juce::String& searchPath) {
     const auto tmp = target.withFileExtension(".flac.tmp");
     std::unique_ptr<juce::OutputStream> out;
     std::unique_ptr<juce::AudioFormatWriter> writer;
@@ -179,11 +188,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
     // Also a file whose name lies about its format (Opus named .ogg, AAC named .mp3), if ffmpeg is there.
     if (reader == nullptr && viaFfmpeg && source.existsAsFile()) {
-        auto path = juce::SystemStats::getEnvironmentVariable("PATH", {});
-#if JUCE_MAC
-        path += ":/opt/homebrew/bin:/usr/local/bin";  // Homebrew's folders: an app started from Finder gets a short PATH
-#endif
-        const auto ffmpeg = findFfmpeg(path);
+        const auto ffmpeg = findFfmpeg(searchPath);
         if (ffmpeg == juce::File() && source.hasFileExtension(kFfmpegOnly))
             return fail("Cannot read " + source.getFileName().toStdString() + ": install ffmpeg to import this format");
         if (ffmpeg != juce::File()) {
@@ -191,7 +196,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
             const auto wav = target.withFileExtension(".ffmpeg.tmp.wav");
             auto r = decodeWithFfmpeg(ffmpeg, source, wav);
             if (r.ok) {
-                r = convertImpl(wav, target, progress, false);
+                r = convertImpl(wav, target, progress, false, searchPath);
                 // The user dropped the source, not ffmpeg's WAV: name that one.
                 r.error = juce::String(r.error).replace(wav.getFileName(), source.getFileName()).toStdString();
             }
@@ -332,8 +337,9 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     return {true, {}};
 }
 
-ImportResult convertToShowAudio(const juce::File& source, const juce::File& target, const std::function<void(float)>& progress) {
-    return convertImpl(source, target, progress, true);
+ImportResult convertToShowAudio(const juce::File& source, const juce::File& target, const std::function<void(float)>& progress,
+                                const std::optional<juce::String>& ffmpegFolders) {
+    return convertImpl(source, target, progress, true, ffmpegFolders ? *ffmpegFolders : ffmpegSearchPath());
 }
 
 }  // namespace bigtop::io

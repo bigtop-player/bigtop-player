@@ -8,6 +8,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 
 #include <juce_core/juce_core.h>
@@ -34,6 +35,11 @@ bool isImportable(const juce::File& file);
 /// @return ffmpeg (ffmpeg.exe on Windows) in the first absolute folder that holds it, or an
 ///         empty File. Relative entries are skipped: they would depend on the working folder.
 juce::File findFfmpeg(const juce::String& pathEnv);
+
+/// @brief The folders convertToShowAudio() searches for ffmpeg by default.
+/// @return This process's PATH; on macOS followed by Homebrew's folders
+///         (/opt/homebrew/bin, /usr/local/bin), since an app started from Finder gets a short PATH.
+juce::String ffmpegSearchPath();
 
 /// @brief SHA-256 of a file's bytes, for de-duplicating imports.
 /// @param file File to hash. Blocking I/O; not for the audio thread.
@@ -89,14 +95,17 @@ struct ImportResult {
 ///       rename, since JUCE cannot report errors when the file is closed.
 /// @note A file JUCE cannot read (the formats only ffmpeg reads, see isImportable(), or a
 ///       file whose name hides its format, like Opus named .ogg) is first decoded by the
-///       ffmpeg on PATH (findFfmpeg(); on macOS also Homebrew's folders) into a temporary
+///       ffmpeg found in ffmpegFolders (findFfmpeg()) into a temporary
 ///       32-bit float WAV next to target (deleted again on every path), with a timeout of
 ///       2 minutes. Without ffmpeg an ffmpeg-only format fails with "Cannot read <name>:
 ///       install ffmpeg to import this format".
 ///       ffmpeg is not shipped with the app; the user installs it.
 /// @param progress Optional: called on the converting thread with 0..1 as the
 ///        output grows, at most every 100 ms, and once with 1 on success.
+/// @param ffmpegFolders Optional: the PATH-style folder list to find ffmpeg in, instead of
+///        the default ffmpegSearchPath(). Tests pass their own so the machine's ffmpeg does not matter.
 ImportResult convertToShowAudio(const juce::File& source, const juce::File& target,
-                                const std::function<void(float)>& progress = {});
+                                const std::function<void(float)>& progress = {},
+                                const std::optional<juce::String>& ffmpegFolders = std::nullopt);
 
 }  // namespace bigtop::io
