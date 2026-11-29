@@ -16,6 +16,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "NumberField.h"
+#include "WaveformEditor.h"
 #include "ShowSession.h"
 #include "Language.h"
 
@@ -65,6 +66,7 @@ private:
     juce::TextButton close_{tr("Close")}, clear_{tr("Clear pad")};
     juce::TextEditor name_;
     NumberField level_, trim_, start_, end_;  // start/end: the pad's range in the file, Edit mode only
+    WaveformEditor wave_;                      // above start/end; its handles commit through them
 };
 
 }  // namespace bigtop::app

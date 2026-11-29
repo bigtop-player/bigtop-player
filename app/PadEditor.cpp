@@ -2,6 +2,8 @@
 // from the model every tick except the one being typed in.
 #include "PadEditor.h"
 
+#include <algorithm>
+
 #include "bigtop/ShowEdits.h"
 #include "Language.h"
 
@@ -121,7 +123,19 @@ PadEditor::PadEditor(ShowSession& session)
         refresh();
     };
 
-    for (juce::Component* c : {static_cast<juce::Component*>(&startLabel_), static_cast<juce::Component*>(&endLabel_),
+    // A dragged handle goes through the fields' own commit: the same checks and refusals as typing.
+    wave_.onStartDragged = [this](double v) {
+        if (start_.onCommit) start_.onCommit(v);
+    };
+    wave_.onEndDragged = [this](double v) {
+        if (end_.onCommit) end_.onCommit(v);
+    };
+    wave_.readFine = [this](int64_t a, int64_t b, int points, std::shared_ptr<std::atomic<bool>> cancel,
+                            std::function<void(io::Peaks)> done) {
+        const Pad* p = pad();
+        if (p != nullptr && p->file) session_.readPeaksRange(*p->file, a, b, points, std::move(cancel), std::move(done));
+    };
+    for (juce::Component* c : {static_cast<juce::Component*>(&wave_), static_cast<juce::Component*>(&startLabel_), static_cast<juce::Component*>(&endLabel_),
                                static_cast<juce::Component*>(&start_), static_cast<juce::Component*>(&end_),
                                static_cast<juce::Component*>(&title_), static_cast<juce::Component*>(&fileLabel_),
                                static_cast<juce::Component*>(&nameLabel_), static_cast<juce::Component*>(&levelLabel_),
@@ -204,6 +218,8 @@ void PadEditor::resized() {
     line = row();
     trimLabel_.setBounds(line.removeFromLeft(kLabel));
     trim_.setBounds(line.removeFromLeft(220));
+    wave_.setBounds(r.removeFromTop(WaveformEditor::kHeight));
+    r.removeFromTop(kGap);
     line = row();
     startLabel_.setBounds(line.removeFromLeft(kLabel));
     start_.setBounds(line.removeFromLeft(220));
@@ -249,6 +265,20 @@ void PadEditor::refresh() {
     const bool range = allowed(mode, Action::EditStructure) && p->file.has_value();
     start_.setEditable(range);
     end_.setEditable(range);
+    wave_.setEditable(range);
+    {
+        const auto snap = session_.snapshot();
+        std::optional<double> at;
+        for (int i = 0; i < snap.numVoices; ++i)
+            if (snap.voices[i].key == kPadKeyBase + static_cast<VoiceKey>(index_)) at = static_cast<double>(snap.voices[i].positionFrame) / 48000.0;
+        wave_.setPlayhead(at);
+    }
+    wave_.setVisible(p->file.has_value());
+    if (p->file) {
+        const auto frames = session_.sources().fileLengthFrames(*p->file);
+        wave_.setFile(session_.peaks(*p->file), static_cast<double>(std::max<int64_t>(frames, 0)) / 48000.0);
+        wave_.setRange(p->startSeconds, p->endSeconds);
+    }
     if (!start_.isEditing()) start_.setValue(p->startSeconds);
     if (!end_.isEditing()) {
         if (p->endSeconds) end_.setValue(*p->endSeconds);

@@ -132,6 +132,15 @@ public:
     /// @param index Pad index, or -1 for none.
     void setDropHighlight(int index);
 
+    /// @brief Where a pad's name is drawn inside its cell.
+    /// @param inner The cell less its padding.
+    /// @param hasStatus Whether a status line (time left, "importing...", an error) is drawn below.
+    /// @return All of inner, so the name sits in the middle of the pad; with a status line its
+    ///         top two thirds, leaving the bottom third for the status and the progress line.
+    static juce::Rectangle<int> labelArea(juce::Rectangle<int> inner, bool hasStatus) {
+        return hasStatus ? inner.removeFromTop(inner.getHeight() * 2 / 3) : inner;
+    }
+
 private:
     /// App test hook (app/tests/AppTestSupport.h): the painted cells and the Edit pads toggle.
     friend struct AppTestAccess;

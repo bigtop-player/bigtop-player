@@ -151,3 +151,34 @@ TEST_CASE("An older show with an Ontime host loads with Ontime on, without one o
     j["settings"]["ontimeHost"] = "";
     CHECK_FALSE(fromJson(j.dump()).settings.ontimeEnabled);
 }
+
+TEST_CASE("Markers survive a JSON round trip; a file without them reads with none") {
+    Show show;
+    show.files = {{1, "audio/a.flac", 0.0}, {2, "audio/b.flac", 0.0}};
+    show.files[0].markers = {{12.5, "Chorus"}, {80.0, "Act enters, \"slow\""}};
+    const auto text = toJson(show);
+    CHECK(fromJson(text) == show);
+    CHECK(text.find("\"markers\"") != std::string::npos);
+    // The second file has none: nothing is written for it, and a show without the key reads as before.
+    const auto back = fromJson(text);
+    CHECK(back.files[1].markers.empty());
+}
+
+TEST_CASE("A broken marker is a format error naming it") {
+    const std::string bad = R"({"formatVersion":1,"files":[{"id":1,"path":"audio/a.flac","markers":[{"s":"x","label":"Chorus"}]}]})";
+    CHECK_THROWS_AS(fromJson(bad), ShowFormatError);
+}
+
+TEST_CASE("A loop's seam survives a JSON round trip; a show without it loads as Cut") {
+    Show show;
+    show.files = {{1, "audio/a.flac", 0.0}};
+    Step st = makeStep(1, show.settings, Sound{.file = 1, .loop = true});
+    st.sound->loopSeam = LoopSeam::Crossfade;
+    show.steps = {st};
+    show.lastStepId = 1;
+    const auto text = toJson(show);
+    CHECK(fromJson(text) == show);
+    CHECK(text.find("\"crossfade\"") != std::string::npos);
+    show.steps[0].sound->loopSeam = LoopSeam::Cut;
+    CHECK(toJson(show).find("loopSeam") == std::string::npos);  // nothing written for the default
+}

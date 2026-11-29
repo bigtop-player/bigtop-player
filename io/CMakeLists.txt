@@ -40,7 +40,7 @@ if(WIN32)
 endif()
 
 # bigtop_io: our io code, on top of core, JUCE and r8brain.
-add_library(bigtop_io STATIC src/AudioOutput.cpp src/ShowFolder.cpp src/AppSettings.cpp src/Importer.cpp src/StreamingSource.cpp src/ArtNetSender.cpp src/ShowArchive.cpp src/Waveform.cpp src/OntimeClient.cpp)
+add_library(bigtop_io STATIC src/AudioOutput.cpp src/ShowFolder.cpp src/AppSettings.cpp src/Importer.cpp src/StreamingSource.cpp src/ArtNetSender.cpp src/ShowArchive.cpp src/Waveform.cpp src/OntimeClient.cpp src/EventLog.cpp src/MidiTriggers.cpp)
 target_include_directories(bigtop_io PUBLIC include)
 target_link_libraries(bigtop_io PUBLIC bigtop_core bigtop_juce bigtop_r8brain)
 # GetAdaptersAddresses (real adapter names and prefix lengths) lives in iphlpapi.
@@ -50,9 +50,14 @@ endif()
 bigtop_warnings(bigtop_io)
 
 # Catch2 tests for io; each TEST_CASE is registered with CTest.
-add_executable(bigtop_io_tests tests/SmokeTests.cpp tests/ShowFolderTests.cpp tests/AppSettingsTests.cpp tests/ImporterTests.cpp tests/StreamingSourceTests.cpp tests/AudioOutputTests.cpp tests/ArtNetSenderTests.cpp tests/ShowArchiveTests.cpp tests/WaveformTests.cpp tests/OntimeClientTests.cpp)
+add_executable(bigtop_io_tests tests/SmokeTests.cpp tests/ShowFolderTests.cpp tests/AppSettingsTests.cpp tests/ImporterTests.cpp tests/StreamingSourceTests.cpp tests/AudioOutputTests.cpp tests/ArtNetSenderTests.cpp tests/ShowArchiveTests.cpp tests/WaveformTests.cpp tests/OntimeClientTests.cpp tests/EventLogTests.cpp tests/MidiTriggersTests.cpp)
 target_link_libraries(bigtop_io_tests PRIVATE bigtop_io Catch2::Catch2WithMain)
 bigtop_warnings(bigtop_io_tests)
 # Checked-in test inputs (e.g. the MP3 that needs an encoder to make).
 target_compile_definitions(bigtop_io_tests PRIVATE BIGTOP_IO_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+# An ffmpeg that never ends, for the cancel tests.
+add_executable(bigtop_fake_ffmpeg tests/FakeFfmpeg.cpp)
+bigtop_warnings(bigtop_fake_ffmpeg)
+add_dependencies(bigtop_io_tests bigtop_fake_ffmpeg)
+target_compile_definitions(bigtop_io_tests PRIVATE BIGTOP_FAKE_FFMPEG="$<TARGET_FILE:bigtop_fake_ffmpeg>")
 catch_discover_tests(bigtop_io_tests)

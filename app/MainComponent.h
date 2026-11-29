@@ -99,6 +99,7 @@ private:
     void chooseShow();
     void pickMode(ShowMode mode);
     void openEditor(StepId id);
+    void resetSideWidth();
     void openPadEditor(int index);
     void openShowSettings();
     void closeSide();
@@ -111,6 +112,30 @@ private:
     RunningSounds running_;
     juce::Viewport runningView_;
     StepList steps_;
+    // The side panel's left edge: drag to resize it, double-click for the default width.
+    struct SideBorder : juce::Component {
+        std::function<void(int dx)> onDrag;
+        std::function<void()> onDragEnd, onDoubleClick;
+        SideBorder() { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); }
+        void paint(juce::Graphics& g) override {
+            g.fillAll(juce::Colour(0xff2b3136));
+            g.setColour(juce::Colour(0xff6a737b));  // a grip in the middle says it can be dragged
+            const auto c = getLocalBounds().getCentre();
+            for (int dy = -12; dy <= 12; dy += 6) g.fillEllipse(static_cast<float>(c.x) - 1.5f, static_cast<float>(c.y + dy) - 1.5f, 3.0f, 3.0f);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (onDrag) onDrag(e.getDistanceFromDragStartX());
+        }
+        void mouseUp(const juce::MouseEvent&) override {
+            if (onDragEnd) onDragEnd();
+        }
+        void mouseDoubleClick(const juce::MouseEvent&) override {
+            if (onDoubleClick) onDoubleClick();
+        }
+    };
+    SideBorder sideBorder_;
+    int sideWidth_ = 0;       // 0 = the default (kSideWidth)
+    int dragFromWidth_ = -1;  // the width when a border drag began
     StepEditor editor_;  // side panels, one at a time, right of the lists (design 6)
     ShowSettingsPanel settingsPanel_;
     PadEditor padEditor_;  // same slot; the pad grid fills the slot while none of the three is open

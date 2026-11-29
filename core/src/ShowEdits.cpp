@@ -147,4 +147,35 @@ std::vector<DroppedStep> addDroppedFiles(Show& show, int index, const std::vecto
     return out;
 }
 
+namespace {
+// Inserts in time order (after any marker at the same time) and returns the index.
+size_t insertSorted(std::vector<Marker>& markers, Marker m) {
+    const auto at = std::upper_bound(markers.begin(), markers.end(), m.seconds, [](double s, const Marker& x) { return s < x.seconds; });
+    // Insert first, then subtract: in one expression begin() may be read before the insert
+    // reallocates, which gives a garbage index (GCC does that order).
+    const auto inserted = markers.insert(at, std::move(m));
+    return static_cast<size_t>(inserted - markers.begin());
+}
+}  // namespace
+
+size_t addMarker(AudioFile& file, double seconds, std::string label, double fileSeconds) {
+    return insertSorted(file.markers, Marker{std::clamp(seconds, 0.0, std::max(fileSeconds, 0.0)), std::move(label)});
+}
+
+size_t moveMarker(AudioFile& file, size_t index, double seconds, double fileSeconds) {
+    if (index >= file.markers.size()) return index;
+    Marker m = std::move(file.markers[index]);
+    file.markers.erase(file.markers.begin() + static_cast<std::ptrdiff_t>(index));
+    m.seconds = std::clamp(seconds, 0.0, std::max(fileSeconds, 0.0));
+    return insertSorted(file.markers, std::move(m));
+}
+
+void setMarkerLabel(AudioFile& file, size_t index, std::string label) {
+    if (index < file.markers.size()) file.markers[index].label = std::move(label);
+}
+
+void removeMarker(AudioFile& file, size_t index) {
+    if (index < file.markers.size()) file.markers.erase(file.markers.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
 }  // namespace bigtop

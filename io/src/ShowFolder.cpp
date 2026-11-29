@@ -1,5 +1,6 @@
 // ShowFolder.cpp: verified atomic saves, timed backups, state.json.
 #include "bigtop/io/ShowFolder.h"
+#include "bigtop/Text.h"
 
 #include <algorithm>
 #include <regex>
@@ -89,13 +90,13 @@ juce::File ShowFolder::audioDir() const { return dir_.getChildFile("audio"); }
 
 bool ShowFolder::createNew(const juce::File& dir, std::string& error) {
     if (dir.exists() && (!dir.isDirectory() || dir.getNumberOfChildFiles(juce::File::findFilesAndDirectories) > 0)) {
-        error = "The folder is not empty.";
+        error = msg("The folder is not empty.");
         return false;
     }
     if (!dir.createDirectory().wasOk() || !dir.getChildFile("audio").createDirectory().wasOk() ||
         !dir.getChildFile("backups").createDirectory().wasOk() ||
         writeAtomically(dir.getChildFile("show.json"), toJson(Show{})) != SaveResult::Saved) {
-        error = "Could not create the show folder.";
+        error = msg("Could not create the show folder.");
         return false;
     }
     return true;
@@ -104,7 +105,7 @@ bool ShowFolder::createNew(const juce::File& dir, std::string& error) {
 OpenResult ShowFolder::open(juce::Time now) {
     OpenResult r;
     if (!dir_.isDirectory()) {
-        r.error = "The show folder does not exist.";
+        r.error = msg("The show folder does not exist.");
         return r;
     }
     // Leftovers of a save that was interrupted; the real files are intact.
@@ -113,14 +114,14 @@ OpenResult ShowFolder::open(juce::Time now) {
 
     const auto file = dir_.getChildFile("show.json");
     if (!file.existsAsFile()) {
-        r.error = "show.json is missing.";
+        r.error = msg("show.json is missing.");
     } else {
         try {
             r.show = fromJson(file.loadFileAsString().toStdString());
             backupIfDue(now);
             return r;
         } catch (const ShowFormatError& e) {
-            r.error = std::string("show.json cannot be read: ") + e.what();
+            r.error = msg("show.json cannot be read: %1", {e.what()});
         }
     }
     const auto all = listBackups(dir_);

@@ -13,27 +13,27 @@ namespace {
 constexpr int kBlockFrames = 1 << 16;  // 1.4 s at 48 kHz: few reads, and the cancel flag is seen quickly
 }  // namespace
 
-Peaks readPeaks(const juce::File& flac, const std::atomic<bool>* cancel) {
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(flac));
-    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0) return {};
-    const int64_t frames = reader->lengthInSamples;
-    const int points = static_cast<int>(std::min<int64_t>(kWaveformPoints, frames));
+namespace {
+// The summary of frames [start, end) in `points` points; readPeaks() is the whole file.
+Peaks summarise(juce::AudioFormatReader& reader, int64_t start, int64_t end, int wanted, const std::atomic<bool>* cancel) {
+    end = std::min<int64_t>(end, reader.lengthInSamples);
+    if (start < 0 || end <= start || wanted <= 0 || reader.numChannels <= 0) return {};
+    const int64_t frames = end - start;
+    const int points = static_cast<int>(std::min<int64_t>(wanted, frames));
     Peaks out;
     out.frames = frames;
     out.min.assign(static_cast<size_t>(points), 1.0f);
     out.max.assign(static_cast<size_t>(points), -1.0f);
 
-    // Frame f belongs to point floor(f * points / frames); every point gets at least one frame
-    // because points <= frames. `next` is the first frame of point p + 1.
+    // Frame f (counted from start) belongs to point floor(f * points / frames); every point gets
+    // at least one frame because points <= frames. `next` is the first frame of point p + 1.
     const auto firstFrameOf = [&](int64_t p) { return (p * frames + points - 1) / points; };
     int64_t p = 0, next = firstFrameOf(1);
-    juce::AudioBuffer<float> buf(static_cast<int>(reader->numChannels), kBlockFrames);
+    juce::AudioBuffer<float> buf(static_cast<int>(reader.numChannels), kBlockFrames);
     for (int64_t pos = 0; pos < frames; pos += kBlockFrames) {
         if (cancel != nullptr && cancel->load()) return {};
         const int n = static_cast<int>(std::min<int64_t>(kBlockFrames, frames - pos));
-        if (!reader->read(&buf, 0, n, pos, true, true)) return {};
+        if (!reader.read(&buf, 0, n, start + pos, true, true)) return {};
         for (int i = 0; i < n; ++i) {
             while (pos + i >= next) next = firstFrameOf(++p + 1);
             float& lo = out.min[static_cast<size_t>(p)];
@@ -49,6 +49,25 @@ Peaks readPeaks(const juce::File& flac, const std::atomic<bool>* cancel) {
     for (auto& v : out.min) v = std::clamp(v, -1.0f, 1.0f);
     for (auto& v : out.max) v = std::clamp(v, -1.0f, 1.0f);
     return out;
+}
+
+std::unique_ptr<juce::AudioFormatReader> openReader(const juce::File& flac) {
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    return std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(flac));
+}
+}  // namespace
+
+Peaks readPeaks(const juce::File& flac, const std::atomic<bool>* cancel) {
+    const auto reader = openReader(flac);
+    if (reader == nullptr || reader->lengthInSamples <= 0) return {};
+    return summarise(*reader, 0, reader->lengthInSamples, kWaveformPoints, cancel);
+}
+
+Peaks readPeaksRange(const juce::File& flac, int64_t start, int64_t end, int points, const std::atomic<bool>* cancel) {
+    const auto reader = openReader(flac);
+    if (reader == nullptr) return {};
+    return summarise(*reader, start, end, points, cancel);
 }
 
 void peakRange(const Peaks& peaks, int64_t start, int64_t end, int columns, std::vector<float>& lo,

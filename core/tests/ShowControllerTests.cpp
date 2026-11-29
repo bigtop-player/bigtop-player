@@ -409,3 +409,45 @@ TEST_CASE_METHOD(Fixture, "A pad plays from its start to its end", "[controller]
     render(e, 200);
     CHECK(e.snapshot().numVoices == 0);  // ended at 2 s
 }
+
+TEST_CASE_METHOD(Fixture, "A looping step's seam uses its fade-in time", "[controller]") {
+    Show show = twoTrackShow();
+    Sound& s = *show.steps[0].sound;
+    s.endSeconds = 1.0;  // a 1000-frame loop at 1 kHz
+    s.loop = true;
+    s.loopSeam = LoopSeam::FadeOutIn;
+    s.fadeInSeconds = 0.05;  // 50 frames: also the seam
+    c.setShow(show);
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    const auto out = render(e, 1100);
+    CHECK(out[940] == Approx(out[500]));  // full level until 50 frames before the end point
+    CHECK(out[999] < 0.1f * out[500]);    // down at the end point
+    CHECK(out[1000] < 0.1f * out[500]);   // and up again from the start point
+    CHECK(out[1060] == Approx(out[500]));
+}
+
+TEST_CASE_METHOD(Fixture, "Ticking Loop while the step plays makes the running sound loop", "[controller]") {
+    Show show = twoTrackShow();
+    show.steps[0].sound->endSeconds = 1.0;  // stops at 1000 frames unless it loops
+    c.setShow(show);
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    render(e, 200);
+    show.steps[0].sound->loop = true;
+    c.updateShow(show);  // the editor's change while it plays
+    const auto out = render(e, 1000);
+    CHECK(out[950] > 0.0f);  // past the end point (frame 1150): still sounding, from the loop start
+    CHECK(e.snapshot().numVoices == 1);
+}
+
+TEST_CASE_METHOD(Fixture, "Unticking Loop while it plays lets the sound end at its end point", "[controller]") {
+    Show show = twoTrackShow();
+    show.steps[0].sound->endSeconds = 1.0;
+    show.steps[0].sound->loop = true;
+    c.setShow(show);
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    render(e, 200);
+    show.steps[0].sound->loop = false;
+    c.updateShow(show);
+    render(e, 900);
+    CHECK(e.snapshot().numVoices == 0);
+}

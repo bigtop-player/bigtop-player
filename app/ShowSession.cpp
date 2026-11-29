@@ -10,6 +10,8 @@
 #include "bigtop/Gain.h"
 #include "bigtop/ShowEdits.h"
 #include "Language.h"
+#include "bigtop/MarkerExport.h"
+#include "bigtop/io/EventLog.h"
 
 namespace bigtop::app {
 
@@ -65,7 +67,10 @@ ShowSession::ShowSession(io::AppSettings& settings, juce::AudioDeviceManager& de
         fakeGainReductionDb_ = offline->gainReductionDb;
         fakeOutputPeaks_ = offline->outputPeaks;
         fakeCheckFiles_ = offline->checkFiles;
+        fakeMidiDevices_ = offline->midiDevices;
     }
+    midiMap_ = settings_.midiMap();
+    if (offline == nullptr) midiInputs_ = std::make_unique<io::MidiInputs>([this](const io::MidiBinding& b) { midiPressed(b); });
     ontime_ = std::make_unique<io::OntimeClient>(offline == nullptr ? io::makeHttpGet()
                                                  : offline->http ? offline->http()
                                                                  : std::unique_ptr<io::HttpGet>(std::make_unique<NoHttp>()));
@@ -125,9 +130,11 @@ ShowSession::~ShowSession() {
     sender_.reset();  // its thread reads the engine
     // Joined before anything goes: a running conversion finishes (an import is
     // never left half written under its real name anyway, see Importer.h).
+    // Every cancel first, then the joins: a hash still running must not hold back stopping ffmpeg.
+    importCancel_->store(true);  // a running import (and its ffmpeg) stops within 100 ms, so quit never waits for it
+    peaksCancel_->store(true);   // a running waveform read stops at its next block
     hashPool_.removeAllJobs(true, -1);
     importPool_.removeAllJobs(true, -1);
-    peaksCancel_->store(true);  // a running waveform read stops at its next block
     peakPool_.removeAllJobs(true, -1);
     output_.reset();  // no audio callback may run while the show's sources go
 }
@@ -153,6 +160,7 @@ bool ShowSession::open(const juce::File& dir, std::string& error, std::vector<ju
     auto result = folder->open(juce::Time::getCurrentTime());
     if (!result.show) {
         error = result.error;
+        io::logEvent("Show open failed: " + dir.getFullPathName() + ": " + juce::String::fromUTF8(error.c_str()));
         if (backupsOnFailure != nullptr) *backupsOnFailure = result.loadableBackups;
         return false;
     }
@@ -182,6 +190,8 @@ bool ShowSession::open(const juce::File& dir, std::string& error, std::vector<ju
     importErrors_.clear();
     peaksCancel_->store(true);  // the old show's waveform reads stop; their results are dropped by the token
     peaksCancel_ = std::make_shared<std::atomic<bool>>(false);
+    importCancel_->store(true);  // likewise its imports: the file stays unfinished (Retry) in the old show
+    importCancel_ = std::make_shared<std::atomic<bool>>(false);
     peaks_.clear();
     saveOk_ = true;
     saveText_.clear();
@@ -199,6 +209,7 @@ bool ShowSession::open(const juce::File& dir, std::string& error, std::vector<ju
     // Files being rebuilt get theirs when the conversion is done (converted()).
     for (const auto& f : controller_->show().files)
         if (!importing_.contains(f.id)) readPeaksOf(f);
+    io::logEvent("Show opened: " + dir.getFullPathName());
     return true;
 }
 
@@ -232,6 +243,7 @@ const io::StreamingSourceProvider& ShowSession::sources() const {
 
 void ShowSession::saved(io::SaveResult result) {
     saveOk_ = result == io::SaveResult::Saved;
+    if (!saveOk_) io::logEvent(result == io::SaveResult::WriteFailed ? "Save failed: the disk refused the write" : "Save failed: read back");
     switch (result) {
         case io::SaveResult::Saved:
             saveText_ = tr("Saved ") + (fixedSavedTime_.isNotEmpty() ? fixedSavedTime_ : juce::Time::getCurrentTime().formatted("%H:%M:%S"));
@@ -499,7 +511,8 @@ void ShowSession::convert(const juce::File& source, FileId file, const juce::Fil
     importing_.insert(file);
     importErrors_.erase(file);
     const auto showDir = folder_->dir();
-    importPool_.addJob([this, source, file, target, showDir, keepAs, replaceTarget, token = std::weak_ptr<int>(importToken_)] {
+    importPool_.addJob([this, source, file, target, showDir, keepAs, replaceTarget, token = std::weak_ptr<int>(importToken_),
+                        options = io::ImportOptions{settings_.ffmpegPath(), importCancel_.get()}, cancel = importCancel_] {  // cancel keeps the flag alive
         if (replaceTarget && target.exists() && !target.deleteFile()) {
             const io::ImportResult inUse{false, (tr("The old file is in use: ") + target.getFullPathName()).toStdString()};
             juce::MessageManager::callAsync([this, file, inUse, token] {
@@ -515,7 +528,7 @@ void ShowSession::convert(const juce::File& source, FileId file, const juce::Fil
             juce::MessageManager::callAsync([this, file, p, token] {
                 if (token.lock() != nullptr && importing_.count(file) != 0) importProgress_[file] = p;
             });
-        });
+        }, options);
         juce::MessageManager::callAsync([this, file, result, token] {
             if (token.lock() != nullptr) converted(file, result);
         });
@@ -532,7 +545,10 @@ void ShowSession::converted(FileId file, const io::ImportResult& result) {
     importProgress_.erase(file);
     fileSizes_.erase(file);  // a new conversion is a new baseline
     fileProblems_.erase(file);
-    if (!result.ok) importErrors_[file] = result.error;
+    if (!result.ok) {
+        importErrors_[file] = result.error;
+        io::logEvent("Import failed: " + fileUser(file) + ": " + juce::String::fromUTF8(result.error.c_str()));
+    }
     // Only now can the provider load the head, which makes the step playable.
     provider_->setShow(controller_->show());
     const auto& files = controller_->show().files;
@@ -547,6 +563,22 @@ void ShowSession::readPeaksOf(const AudioFile& file) {
         if (peaks->frames == 0) return;  // unreadable or cancelled: the bar stays plain
         juce::MessageManager::callAsync([this, id, peaks, token] {
             if (token.lock() != nullptr) peaks_[id] = peaks;
+        });
+    });
+}
+
+void ShowSession::readPeaksRange(FileId file, int64_t start, int64_t end, int points, std::shared_ptr<std::atomic<bool>> cancel,
+                                 std::function<void(io::Peaks)> done) {
+    if (!isOpen()) return;
+    const auto& files = controller_->show().files;
+    const auto it = std::find_if(files.begin(), files.end(), [file](const AudioFile& f) { return f.id == file; });
+    if (it == files.end()) return;
+    const auto flac = folder_->dir().getChildFile(juce::String::fromUTF8(it->path.c_str()));
+    peakPool_.addJob([flac, start, end, points, done = std::move(done), cancel = std::move(cancel), token = std::weak_ptr<int>(importToken_)] {
+        if (cancel->load()) return;  // replaced before it began
+        auto peaks = io::readPeaksRange(flac, start, end, points, cancel.get());
+        juce::MessageManager::callAsync([done, peaks = std::move(peaks), token] {
+            if (token.lock() != nullptr) done(peaks);
         });
     });
 }
@@ -635,6 +667,11 @@ void ShowSession::tick() {
     // reported stalled before its first callbacks.
     // The lost device stays in the banner exactly as long as it is gone.
     const bool lost = !output_->running() && hasDesired_;
+    if (lost != loggedLost_) {
+        io::logEvent(lost ? "Audio device lost" : "Audio device running: " + status().audioText);
+        loggedLost_ = lost;
+    }
+    logStates();
     const auto isLost = [](const AlertEntry& a) { return a.kind == AlertKind::DeviceLost; };
     if (!lost) std::erase_if(alerts_, isLost);
     else if (std::none_of(alerts_.begin(), alerts_.end(), isLost))
@@ -689,6 +726,7 @@ ShowSession::Status ShowSession::status() const {
 Snapshot ShowSession::snapshot() const noexcept { return engine_->snapshot(); }
 
 void ShowSession::flash(const juce::String& text) {
+    io::logEvent("Notice: " + text);  // refusals (GO while paused, a locked mode) land here too
     flashText_ = text;
     flashMs_ = uiMs();
 }
@@ -765,6 +803,13 @@ std::vector<juce::String> ShowSession::checkReport() const {
         if (show.pads[i].file && !known(*show.pads[i].file))
             out.push_back(tr("Pad %1 '%2'").replace("%1", juce::String(static_cast<int>(i) + 1)).replace("%2", juce::String::fromUTF8(show.pads[i].name.c_str())) + tr(": file missing"));
     if (checkHung_) out.push_back(tr(kCheckHungText));
+    const auto midi = midiDevices();
+    for (const auto& [target, binding] : midiMap_.entries())
+        if (!midi.contains(binding.device))
+            out.push_back(fill(tr("MIDI: %1 not connected (%2)"), {binding.device, midiControlName(target)}));
+    if (const auto* log = io::eventLog(); log != nullptr && !log->writable()) out.push_back(tr("Logs cannot be written"));
+    if (const auto ff = settings_.ffmpegPath(); ff.isNotEmpty() && !io::isFfmpegFile(ff))
+        out.push_back(fill(tr("ffmpeg not found at %1"), {ff}));
     out.insert(out.end(), imports.begin(), imports.end());
     const auto s = status();
     if (!s.audioOk) out.push_back(s.audioText);
@@ -836,7 +881,121 @@ juce::File ShowSession::browseStart() const {
                : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
 }
 
+std::optional<io::MidiTarget> ShowSession::learnMidi(const io::MidiTarget& target, const io::MidiBinding& binding) {
+    const auto lost = midiMap_.learn(target, binding);
+    settings_.setMidiMap(midiMap_);
+    return lost;
+}
+
+void ShowSession::clearMidi(const io::MidiTarget& target) {
+    midiMap_.clear(target);
+    settings_.setMidiMap(midiMap_);
+}
+
+juce::StringArray ShowSession::midiDevices() const {
+    if (midiInputs_ != nullptr) return midiInputs_->connected();
+    juce::StringArray out;
+    for (const auto& d : fakeMidiDevices_) out.add(d);
+    return out;
+}
+
+void ShowSession::midiPressed(const io::MidiBinding& binding) {
+    if (midiLearner) {
+        const auto learner = midiLearner;  // the learner may clear itself
+        learner(binding);
+        return;
+    }
+    const auto target = midiMap_.find(binding);
+    if (!target || !onMidi) return;
+    // A desk can send one button twice in a burst (a scene recall): without this, Pause would
+    // resume at once and a pad would stop again.
+    const auto now = uiMs();
+    if (lastMidi_ && *lastMidi_ == binding && now - lastMidiMs_ < kMidiRepeatMs) return;
+    lastMidi_ = binding;
+    lastMidiMs_ = now;
+    onMidi(*target);
+}
+
+juce::String midiControlName(const io::MidiTarget& t) {
+    switch (t.control) {
+        case io::MidiControl::Go: return tr("GO");
+        case io::MidiControl::FadeOut: return tr("Fade out");
+        case io::MidiControl::Pause: return tr("Pause");
+        case io::MidiControl::Pad: return fill(tr("Pad %1"), {juce::String(t.pad + 1)});
+    }
+    return {};
+}
+
+juce::String ShowSession::exportMarkers(const juce::File& csv) {
+    if (!isOpen()) return {};
+    const auto text = onyxMarkerCsv(controller_->show(), [this](FileId f) {
+        return static_cast<double>(std::max<int64_t>(provider_->fileLengthFrames(f), 0)) / io::kEngineSampleRate;
+    });
+    if (!csv.replaceWithText(juce::String::fromUTF8(text.c_str()), false, false, nullptr))
+        return tr("Export failed: ") + csv.getFullPathName();
+    io::logEvent("Markers exported: " + csv.getFullPathName());
+    return tr("Exported: ") + csv.getFullPathName();
+}
+
+juce::String ShowSession::importMarkers(StepId id, const juce::File& csv) {
+    const auto refused = [](const juce::String& why) { return fill(tr("Cannot import markers: %1"), {why}); };
+    if (!isOpen() || !allowed(Action::EditStructure)) return refused(tr("only in Edit mode"));
+    const auto& steps = controller_->show().steps;
+    const auto it = std::find_if(steps.begin(), steps.end(), [id](const Step& s) { return s.id == id; });
+    if (it == steps.end() || !it->sound) return refused(tr("this step has no sound"));
+    // A marker list is a few kB; anything far bigger is not one (and must not stall the UI).
+    if (!csv.existsAsFile() || csv.getSize() > 4 * 1024 * 1024) return refused(csv.getFileName());
+    const FileId file = it->sound->file;
+    const double seconds = static_cast<double>(std::max<int64_t>(provider_->fileLengthFrames(file), 0)) / io::kEngineSampleRate;
+    const auto r = importMarkerCsv(csv.loadFileAsString().toStdString(), *it, seconds, controller_->show().settings.timecodeFps);
+    if (!r.error.empty()) return refused(juce::String::fromUTF8(r.error.c_str()));
+    int added = 0;
+    edit(Action::EditStructure, [&](Show& show) {
+        for (auto& f : show.files)
+            if (f.id == file) added = mergeMarkers(f, r.markers);
+        return added > 0;
+    });
+    return fill(tr("%1 markers imported, %2 skipped"), {juce::String(added), juce::String(r.skipped)});
+}
+
+void ShowSession::logStates() {
+    if (midiInputs_ != nullptr) {
+        // MidiInputs rescans every 3 s; only a change of the list is written.
+        const auto midi = midiInputs_->connected();
+        if (midi != loggedMidi_) {
+            io::logEvent("MIDI inputs: " + (midi.isEmpty() ? juce::String("none") : midi.joinIntoString(", ")));
+            loggedMidi_ = midi;
+        }
+    }
+    if (auto* log = io::eventLog(); log != nullptr && uiMs() - loggedFlushMs_ >= 1000) {
+        log->flushRepeats();  // a repeat count goes out once its window is over, even if the line never comes back
+        loggedFlushMs_ = uiMs();
+    }
+    // Only changes are written, so a steady state costs nothing; the log's repeat window catches flapping.
+    const auto onState = ontime_->state();
+    if (onState != loggedOntime_) {
+        static const char* const names[] = {"off", "checking", "connected", "error"};
+        io::logEvent(juce::String("Ontime: ") + names[static_cast<int>(onState)] +
+                     (onState == io::OntimeClient::State::Error ? ": " + ontime_->lastError() : juce::String()));
+        loggedOntime_ = onState;
+    }
+    const auto art = sender_->status();
+    // Idle and Sending change with every timecode sound: only an error and its end are news.
+    const bool artError = art.state == io::ArtNetStatus::State::Error;
+    if (artError != loggedArtNetError_) {
+        io::logEvent(artError ? "Art-Net error: " + art.text : "Art-Net: " + art.text);
+        loggedArtNetError_ = artError;
+    }
+    const auto drops = provider_ != nullptr ? provider_->dropouts() : 0;
+    if (drops != loggedDropouts_ && uiMs() - loggedDropoutsMs_ >= 1000) {  // at most once a second, as a count
+        io::logEvent("Dropouts: " + juce::String(static_cast<juce::int64>(drops)));
+        loggedDropouts_ = drops;
+        loggedDropoutsMs_ = uiMs();
+    }
+}
+
 void ShowSession::alert(AlertKind kind, const juce::String& text) {
+    io::logEvent("Alert: " + text);
     std::erase_if(alerts_, [&](const AlertEntry& a) { return a.text == text; });
     alerts_.push_back({kind, text, uiMs()});
 }
@@ -889,6 +1048,8 @@ void ShowSession::adoptDevice() {
         output_->setDesiredSetup(setup, devices_.getCurrentAudioDeviceType());
         hasDesired_ = true;
     }
+    io::logEvent("Audio device chosen: " + setup.outputDeviceName + " at " + juce::String(setup.sampleRate, 0) + " Hz, buffer " +
+                 juce::String(setup.bufferSize));
     settings_.setAudioDeviceState(*stateXml());
 }
 

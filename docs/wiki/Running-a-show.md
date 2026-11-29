@@ -20,6 +20,14 @@
 
 ![Paused](../images/paused.png)
 
+## MIDI triggers
+
+A button on a MIDI controller, or on the desk (the Behringer Wing sends MIDI over its USB connection), can do GO, Fade out, Pause or play a pad. In Settings, on the **MIDI** tab, press **Learn** next to a control and then the button: its message is shown ("Wing: note 60 ch 1"). Only that exact message fires it, with the same rules as the key: GO keeps its 300 ms guard and is refused while paused, Pause works only where P does, pads play in every mode. Learning a message another control had moves it, and a notice names that control; **Clear** removes one. Inputs plugged in later are found within 3 s; Show check names a learned control whose device is not connected. Learn presses the button on the desk you will use in the show, and check it in a rehearsal.
+
+## Language
+
+The app starts in German when the system language is German, otherwise in English. **Settings, General, Language** picks one for good (System follows the system again); the change applies at the next start.
+
 ## Pads
 
 The pad grid on the right plays a sound with one tap, whatever the steps do. A pad fires when your finger lifts, not when it touches. Tap again to fade it out. A playing pad is green with its remaining time.

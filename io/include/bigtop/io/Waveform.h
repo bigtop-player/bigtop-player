@@ -40,6 +40,15 @@ struct Peaks {
 ///       so never on the message or audio thread.
 Peaks readPeaks(const juce::File& flac, const std::atomic<bool>* cancel = nullptr);
 
+/// @brief Like readPeaks(), for a part of the file: the zoomed editor waveform.
+/// @param flac [in] The show audio file.
+/// @param start First frame of the part.
+/// @param end One past its last frame; cut at the file's end.
+/// @param points Wanted points (one per frame if the part is shorter).
+/// @param cancel [in] As for readPeaks().
+/// @return frames = the part's length, or empty for an empty or unreadable part or points <= 0.
+Peaks readPeaksRange(const juce::File& flac, int64_t start, int64_t end, int points, const std::atomic<bool>* cancel = nullptr);
+
 /// @brief The min/max of @p columns equal slices of a frame range, for drawing.
 /// @param peaks [in] A summary from readPeaks(); empty gives all zeros.
 /// @param start [in] First frame of the range (48 kHz).

@@ -13,6 +13,8 @@ constexpr int kUiHz = 30;               // GO screen refresh: one snapshot per t
 constexpr juce::uint32 kTickMs = 250;   // ShowSession::tick() is the 4 Hz housekeeping
 constexpr juce::uint32 kStateSaveMs = 500;  // state.json at most this often while Up/Down repeat
 constexpr int kSideWidth = 460;         // the step editor / show settings panel
+constexpr int kMinSideWidth = 320;      // narrowest a dragged side panel gets
+constexpr int kBorderWidth = 10;        // the drag border, wide enough to hit with a finger
 constexpr int kButtonHeight = 96;       // GO is the biggest control on screen
 }  // namespace
 
@@ -42,6 +44,19 @@ MainComponent::MainComponent(io::AppSettings& settings, juce::AudioDeviceManager
     goButton_.onClick = [this] { go(); };
     fadeButton_.onClick = [this] { fadeOut(); };
     pauseButton_.onClick = [this] { togglePause(); };
+    // A learned MIDI press does what its key or button does, with the same mode rules and guards.
+    session_.onMidi = [this](const io::MidiTarget& t) {
+        switch (t.control) {
+            case io::MidiControl::Go: go(); break;
+            case io::MidiControl::FadeOut: fadeOut(); break;
+            case io::MidiControl::Pause: togglePause(); break;
+            case io::MidiControl::Pad:
+                if (session_.isOpen() && !session_.controller().triggerPad(t.pad))
+                    session_.flash(tr("Pad cannot play (file not ready or engine busy)"));
+                refreshStatus();
+                break;
+        }
+    };
     running_.onEdit = [this](StepId id) { openEditor(id); };
     pausedBanner_.setJustificationType(juce::Justification::centred);
     pausedBanner_.setFont(juce::FontOptions(22.0f, juce::Font::bold));
@@ -50,6 +65,20 @@ MainComponent::MainComponent(io::AppSettings& settings, juce::AudioDeviceManager
     pausedBanner_.setInterceptsMouseClicks(false, false);  // rows underneath stay usable (seek, faders, Fade)
     steps_.onEdit = [this](StepId id) { openEditor(id); };
     editor_.onClose = [this] { closeSide(); };
+    sideWidth_ = session_.appSettings().sidePanelWidth();
+    sideBorder_.onDrag = [this](int dx) {
+        const int current = sideWidth_ > 0 ? sideWidth_ : kSideWidth;
+        if (dragFromWidth_ < 0) dragFromWidth_ = current;
+        sideWidth_ = dragFromWidth_ - dx;  // dragging left widens the panel
+        resized();
+    };
+    sideBorder_.onDragEnd = [this] {
+        if (dragFromWidth_ < 0) return;
+        dragFromWidth_ = -1;
+        session_.appSettings().setSidePanelWidth(sideWidth_);  // kept per laptop, like the window size
+    };
+    sideBorder_.onDoubleClick = [this] { resetSideWidth(); };
+    addChildComponent(sideBorder_);
     editor_.onDelete = [this](int index) { deleteAt(index); };
     settingsPanel_.onClose = [this] { closeSide(); };
     padEditor_.onClose = [this] { closeSide(); };
@@ -144,6 +173,13 @@ void MainComponent::openEditor(StepId id) {
     settingsPanel_.setVisible(false);
     padEditor_.setVisible(false);
     editor_.open(id);  // never changes NEXT
+    resized();
+}
+
+void MainComponent::resetSideWidth() {
+    sideWidth_ = 0;
+    dragFromWidth_ = -1;
+    session_.appSettings().setSidePanelWidth(0);
     resized();
 }
 
@@ -298,6 +334,10 @@ void MainComponent::select(int index) {
     const int before = controller.nextIndex();
     controller.selectNext(index);
     if (controller.nextIndex() == before) return;
+    // An open editor follows the selection, so stepping through the list edits each step in turn.
+    const auto& steps = controller.show().steps;
+    if (editor_.isVisible() && controller.nextIndex() < static_cast<int>(steps.size()))
+        editor_.open(steps[static_cast<size_t>(controller.nextIndex())].id);
     stateDirty_ = true;
     flushState(false);  // at once unless one was written within kStateSaveMs; the timer catches up
 }
@@ -498,7 +538,13 @@ void MainComponent::resized() {
                      running_.rows() == 0 ? kRunningEmptyHeight : running_.rows() * RunningSounds::kRowHeight);
     shownRunningRows_ = running_.rows();
     if (open) {
-        const auto panel = r.removeFromRight(juce::jmin(kSideWidth, r.getWidth() / 2));
+        // The dragged width, kept between a narrow panel and one that leaves the list some room.
+        const int wanted = sideWidth_ > 0 ? sideWidth_ : kSideWidth;
+        const int width = juce::jlimit(juce::jmin(kMinSideWidth, r.getWidth() / 2), juce::jmax(r.getWidth() * 7 / 10, kMinSideWidth), wanted);
+        auto panel = r.removeFromRight(sideWidth_ > 0 ? width : juce::jmin(kSideWidth, r.getWidth() / 2));
+        // Inside the panel, so it never covers the step list's scroll bar.
+        sideBorder_.setBounds(panel.removeFromLeft(kBorderWidth));
+        sideBorder_.setVisible(true);
         editor_.setBounds(panel);
         settingsPanel_.setBounds(panel);
         padEditor_.setBounds(panel);

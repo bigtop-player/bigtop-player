@@ -56,6 +56,16 @@ public:
     /// @warning Called on the audio thread: must not block, lock, allocate or
     ///          throw. A streaming source that is not ready must write silence.
     virtual void read(int64_t startFrame, float* left, float* right, int frames) noexcept = 0;
+
+    /// @brief Like read(), for a second place while read() goes on elsewhere: a loop
+    ///        crossfade reads the next pass's start while the pass still plays its end.
+    /// @param startFrame [in] First frame; for a streaming source within its head (RAM).
+    /// @param left [out] Receives @p frames samples of the left channel.
+    /// @param right [out] Receives @p frames samples of the right channel.
+    /// @param frames [in] Number of frames to read, 1..512.
+    /// @note Must leave read()'s state (read-ahead, rises after late data) untouched.
+    ///       The default simply reads.
+    virtual void readAside(int64_t startFrame, float* left, float* right, int frames) noexcept { read(startFrame, left, right, frames); }
 };
 
 }  // namespace bigtop

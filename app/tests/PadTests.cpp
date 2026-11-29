@@ -80,6 +80,14 @@ const Pad& pad(TestApp& app, int index) { return app.session().controller().show
 
 }  // namespace
 
+TEST_CASE("a pad's name is centred in the pad, and moves up only for a status line") {
+    const juce::Rectangle<int> inner(6, 4, 120, 80);
+    CHECK(PadGrid::labelArea(inner, false) == inner);  // nothing below it: the middle of the pad
+    const auto withStatus = PadGrid::labelArea(inner, true);
+    CHECK(withStatus.getY() == inner.getY());
+    CHECK(withStatus.getHeight() == inner.getHeight() * 2 / 3);  // room for time and progress below
+}
+
 TEST_CASE("a pad fires on release") {
     ManualClock clock;
     TestApp app(padShow());
@@ -408,6 +416,25 @@ TEST_CASE("pad editor start and end: stored in Edit mode, end before start refus
     CHECK(app.session().status().message == "End must be after Start");
     end.onClear();  // empty: play to the end of the file
     CHECK_FALSE(pad(app, 0).endSeconds.has_value());
+}
+
+TEST_CASE("the pad editor's waveform sets the pad's start by dragging its handle") {
+    ManualClock clock;
+    TestApp app(padShow());
+    app.waitHeads();
+    auto& editor = openPadEditor(app, 0);
+    const FileId file = *pad(app, 0).file;
+    app.waitUntil([&] { return app.session().peaks(file) != nullptr; });
+    app.tick();
+    auto& w = AppTestAccess::padWaveform(editor);
+    requireHittable(w);
+    const int y = w.getHeight() / 2;
+    const juce::Point<int> from(w.xOf(0.0), y), to(w.xOf(1.5), y);
+    press(w, from);
+    drag(w, from, to);
+    release(w, from, to);
+    const double perPixel = w.visibleSeconds() / static_cast<double>(w.getWidth());
+    CHECK(std::abs(pad(app, 0).startSeconds - 1.5) <= perPixel);
 }
 
 TEST_CASE("a pad's start and end are Edit-only, like a step's") {

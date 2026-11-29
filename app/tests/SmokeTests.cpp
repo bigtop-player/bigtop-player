@@ -76,8 +76,6 @@ TEST_CASE("finger index comes from PointerOverride") {
     REQUIRE(pointerIndex(e) == 0);
 }
 
-}  // namespace bigtop::app
-
 TEST_CASE("About names the build's version, the licence and the project page") {
     bigtop::app::AboutPanel about;
     const auto text = about.text();
@@ -86,3 +84,20 @@ TEST_CASE("About names the build's version, the licence and the project page") {
     CHECK(text.contains("https://github.com/bigtop-player/bigtop-player"));
     CHECK(juce::String(BIGTOP_VERSION).startsWith("0.2.0"));
 }
+
+TEST_CASE("closing the session during an ffmpeg import returns within 1 s") {
+    auto app = std::make_unique<TestApp>(Show{});
+    const juce::TemporaryFile junk(".m4a");
+    REQUIRE(junk.getFile().replaceWithText("not audio"));
+    app->session().setFfmpegPath(BIGTOP_FAKE_FFMPEG);  // never ends, like ffmpeg stuck on a bad file
+    app->session().importFiles({junk.getFile().getFullPathName()}, 0);
+    app->waitUntil([&] { return app->session().importsRunning(); });
+    juce::Thread::sleep(300);  // the hash is done and the stand-in ffmpeg runs
+    app->pumpMessages(10);
+    REQUIRE(app->session().importsRunning());  // still inside ffmpeg, which never ends by itself
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    app.reset();
+    CHECK(juce::Time::getMillisecondCounterHiRes() - start < 1000);
+}
+
+}  // namespace bigtop::app

@@ -368,7 +368,7 @@ void StepList::paintRow(int row, juce::Graphics& g, int width, int height) {
     }
     g.drawText(juce::String(row + 1), r.removeFromLeft(48), juce::Justification::centredLeft);
     const auto linesArea = r;  // under the name and the state, left of the Edit button
-    const auto stateArea = r.removeFromRight(160);
+    const auto stateArea = r.removeFromRight(190);  // room for the German "NÄCHSTER · Blende" too
     g.drawText(juce::String::fromUTF8(step.name.c_str()), r, juce::Justification::centredLeft, true);
 
     juce::String text;

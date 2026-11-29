@@ -150,4 +150,31 @@ struct DroppedStep {
 std::vector<DroppedStep> addDroppedFiles(Show& show, int index, const std::vector<DroppedFile>& files,
                                          int importVersion, const std::function<std::string(const DroppedFile&, const Show&)>& newPath);
 
+/// @brief Adds a marker, keeping the file's markers in time order.
+/// @param file The audio file.
+/// @param seconds Its position, clamped to [0, fileSeconds].
+/// @param label Its label.
+/// @param fileSeconds The file's length.
+/// @return The new marker's index.
+size_t addMarker(AudioFile& file, double seconds, std::string label, double fileSeconds);
+
+/// @brief Moves a marker, keeping the order.
+/// @param file The audio file.
+/// @param index The marker; out of range does nothing.
+/// @param seconds The new position, clamped to [0, fileSeconds].
+/// @param fileSeconds The file's length.
+/// @return The marker's index after the move (index itself when out of range).
+size_t moveMarker(AudioFile& file, size_t index, double seconds, double fileSeconds);
+
+/// @brief Renames a marker.
+/// @param file The audio file.
+/// @param index The marker; out of range does nothing.
+/// @param label The new label.
+void setMarkerLabel(AudioFile& file, size_t index, std::string label);
+
+/// @brief Removes a marker.
+/// @param file The audio file.
+/// @param index The marker; out of range does nothing.
+void removeMarker(AudioFile& file, size_t index);
+
 }  // namespace bigtop

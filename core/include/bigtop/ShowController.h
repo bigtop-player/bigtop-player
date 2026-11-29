@@ -112,7 +112,8 @@ public:
     /// @note The step that was next stays next, found by id at its new index; if
     ///       it was removed, the next index stays where it was, clamped to
     ///       0..steps.size(). The GO guard is not reset and nothing is started or
-    ///       stopped. Control thread.
+    ///       stopped, but a step whose Loop or loop point changed tells its running
+    ///       sound (LoopCommand), so ticking Loop while it plays takes effect. Control thread.
     void updateShow(Show show);
 
     /// @brief The current show.

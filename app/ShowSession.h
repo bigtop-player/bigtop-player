@@ -29,6 +29,7 @@
 #include "bigtop/Show.h"
 #include "bigtop/ShowController.h"
 #include "bigtop/io/AppSettings.h"
+#include "bigtop/io/MidiTriggers.h"
 #include "bigtop/io/ArtNetSender.h"
 #include "bigtop/io/OntimeClient.h"
 #include "bigtop/io/AudioOutput.h"
@@ -57,6 +58,11 @@ enum class AlertKind {
 /// @return "Importing 3 of 10" (the one being converted counts), empty when nothing is left.
 juce::String importStatusText(int done, int total);
 
+/// @brief A MIDI control's name as Settings and Show check show it ("GO", "Pad 3").
+/// @param t The control.
+/// @return The translated name.
+juce::String midiControlName(const io::MidiTarget& t);
+
 /// @brief The open show and the audio path that plays it.
 /// @note Message thread only (all members). Not copyable.
 class ShowSession {
@@ -84,6 +90,9 @@ public:
 
     /// @brief How long an alert stays on screen when not tapped away, in ms.
     static constexpr juce::uint32 kAlertMs = 8000;
+    /// @brief The same MIDI press again within this many ms is a repeat of the first (a desk
+    ///        sending a button twice in a burst) and is dropped; GO has its own 300 ms guard.
+    static constexpr juce::uint32 kMidiRepeatMs = 150;
 
     /// @brief The banner's content; see currentAlert().
     struct Alert {
@@ -126,6 +135,7 @@ public:
         std::function<std::unique_ptr<io::HttpGet>()> http;  ///< @brief Set: makes Ontime's HTTP stand-in; unset in an Offline session: Ontime requests get no answer (nothing leaves the machine).
         std::function<void(bool)> keepAwake;  ///< @brief Called instead of setKeepAwake() (tests record it; an Offline session never touches the machine's power state).
         std::function<std::vector<FileState>(const std::vector<juce::File>&)> checkFiles;  ///< @brief Set: called instead of statFiles() on the check thread (tests hold it to act as a slow disk).
+        std::vector<juce::String> midiDevices;  ///< @brief The MIDI inputs reported as connected; an Offline session opens none (tests feed presses through midiPressed()).
     };
 
     /// @brief Opens the audio device and starts the disk-read thread; no show yet.
@@ -283,6 +293,56 @@ public:
     ///         False without a notice while no show is open.
     bool allowed(Action action);
 
+    /// @brief Gives a control a MIDI binding and stores the map in the app settings.
+    /// @param target The control.
+    /// @param binding The press that fires it.
+    /// @return The other control that had this binding before, or nullopt.
+    /// @note Message thread.
+    std::optional<io::MidiTarget> learnMidi(const io::MidiTarget& target, const io::MidiBinding& binding);
+    /// @brief Removes a control's MIDI binding and stores the map.
+    /// @param target The control.
+    void clearMidi(const io::MidiTarget& target);
+    /// @brief The learned MIDI bindings.
+    /// @return The map.
+    const io::MidiMap& midiMap() const { return midiMap_; }
+    /// @brief The MIDI inputs open right now.
+    /// @return Their names.
+    juce::StringArray midiDevices() const;
+    /// @brief A MIDI press: to the learner if one waits, else to onMidi if it was learned.
+    /// @param binding The press.
+    /// @note Message thread (MidiInputs posts there).
+    void midiPressed(const io::MidiBinding& binding);
+    /// @brief Fired for a press of a learned control; the main component acts on it as on its key.
+    std::function<void(const io::MidiTarget&)> onMidi;
+    /// @brief Set while Settings waits for a Learn press: it gets the next press instead of onMidi.
+    std::function<void(const io::MidiBinding&)> midiLearner;
+
+    /// @brief Writes the show's markers as an Onyx timecode cuelist CSV (MarkerExport.h).
+    /// @param csv The file to write (replaced).
+    /// @return "Exported: <path>" or the reason it failed; shown as a notice by the caller.
+    /// @note Message thread.
+    juce::String exportMarkers(const juce::File& csv);
+    /// @brief Reads a Reaper/Onyx marker CSV onto a step's file (an Edit-mode change).
+    /// @param step The step whose file gets the markers.
+    /// @param csv The file.
+    /// @return "<n> markers imported, <m> skipped", or "Cannot import markers: <reason>".
+    /// @note Message thread.
+    juce::String importMarkers(StepId step, const juce::File& csv);
+
+    /// @brief Which ffmpeg imports use for the formats only ffmpeg reads; stored in the app settings.
+    /// @param path An ffmpeg executable; empty searches PATH. A path that is no file is
+    ///        listed in Show check and fails those imports with "ffmpeg not found at <path>".
+    /// @note Message thread; applies to imports started afterwards.
+    void setFfmpegPath(const juce::String& path) { settings_.setFfmpegPath(path); }
+
+    /// @brief The app settings (this computer's choices: device, ffmpeg, language, MIDI).
+    /// @return The settings the session was made with.
+    io::AppSettings& appSettings() { return settings_; }
+
+    /// @brief The ffmpeg path from the app settings.
+    /// @return The path, or "" for PATH.
+    juce::String ffmpegPath() const { return settings_.ffmpegPath(); }
+
     /// @brief Adds dropped files as steps (Edit mode only).
     /// @param paths Full paths of the dropped files, in drop order.
     /// @param index Step list position of the first new step (clamped).
@@ -368,6 +428,17 @@ public:
     /// @note Read on the waveform thread once per file after a show opens and after a file's
     ///       import finishes; handed over here on the message thread. Another show drops them all.
     std::shared_ptr<const io::Peaks> peaks(FileId file) const;
+
+    /// @brief Reads a finer summary of part of a file on the waveform thread, for the zoomed editor.
+    /// @param file The show file.
+    /// @param start First frame.
+    /// @param end One past the last frame.
+    /// @param points Wanted points.
+    /// @param done Called on the message thread with the summary, unless the show changed first.
+    /// @note Message thread.
+    /// @param cancel Set by the caller to stop the read (a newer one replaced it).
+    void readPeaksRange(FileId file, int64_t start, int64_t end, int points, std::shared_ptr<std::atomic<bool>> cancel,
+                        std::function<void(io::Peaks)> done);
 
     /// @brief The output peaks since the last call, for the level meter.
     /// @return Per channel, the highest sample after the limiter (linear).
@@ -519,6 +590,20 @@ private:
     // closing it with the same XML adopts nothing.
     juce::String choiceAtOpen_;
     int ticks_ = 0;
+    void logStates();
+    io::MidiMap midiMap_;
+    std::unique_ptr<io::MidiInputs> midiInputs_;  // none in an Offline session
+    std::vector<juce::String> fakeMidiDevices_;
+    juce::StringArray loggedMidi_;
+    std::optional<io::MidiBinding> lastMidi_;  // the last press acted on, for kMidiRepeatMs
+    juce::uint32 lastMidiMs_ = 0;  // writes Ontime, Art-Net and dropout changes to the event log; from tick()
+    // What the event log last said, so only changes are written (see logStates()).
+    bool loggedLost_ = false;
+    io::OntimeClient::State loggedOntime_ = io::OntimeClient::State::Off;
+    bool loggedArtNetError_ = false;
+    uint32_t loggedDropouts_ = 0;
+    juce::uint32 loggedDropoutsMs_ = 0;
+    juce::uint32 loggedFlushMs_ = 0;
     // Last framesProcessed seen by tick() and when it last moved, so a device
     // that runs but delivers no callbacks shows as stalled.
     int64_t lastFrames_ = 0;
@@ -569,6 +654,8 @@ private:
     // sets it (the old show's reads stop within one block) and makes a new one.
     std::map<FileId, std::shared_ptr<const io::Peaks>> peaks_;
     std::shared_ptr<std::atomic<bool>> peaksCancel_ = std::make_shared<std::atomic<bool>>(false);
+    // Set when the session closes or the show changes: a running import (ffmpeg too) stops at once.
+    std::shared_ptr<std::atomic<bool>> importCancel_ = std::make_shared<std::atomic<bool>>(false);
     // Last members: destroyed first, but ~ShowSession already joined them.
     // Hashing has its own thread so a drop's steps appear within seconds even
     // while earlier conversions run.

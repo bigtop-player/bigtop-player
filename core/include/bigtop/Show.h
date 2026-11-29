@@ -56,6 +56,27 @@ struct Timecode {
     bool operator==(const Timecode& other) const = default;
 };
 
+/// @brief What a looping voice does at its loop point (end point back to start point).
+enum class LoopSeam {
+    Cut,        ///< @brief Straight from the end back to the start.
+    FadeOutIn,  ///< @brief Fade out over the seam before the end, fade in over it after the start.
+    Crossfade,  ///< @brief The end fades out while the next pass's start fades in (equal power).
+};
+
+/// @brief Longest loop seam: a crossfade reads the next pass's start from the part of the file
+///        held in memory, which is longer than this.
+inline constexpr double kMaxLoopSeamSeconds = 4.0;
+
+/// @brief A labelled point in an audio file (song structure, a cue, a note).
+struct Marker {
+    double seconds = 0.0;  ///< @brief Position in the file.
+    std::string label;     ///< @brief Shown next to it; may be empty.
+    /// @brief Member-wise equality.
+    /// @param other Marker to compare with.
+    /// @return True if both fields are equal.
+    bool operator==(const Marker& other) const = default;
+};
+
 /// @brief One audio file used by the show.
 struct AudioFile {
     FileId id = 0;     ///< @brief Referenced by Sound::file and Pad::file.
@@ -78,6 +99,9 @@ struct AudioFile {
     /// Lets an export carry the smallest lossless form and lets the app
     /// rebuild a missing FLAC. Optional in JSON (omitted when empty).
     std::string sourcePath{};
+    /// @brief Markers on the file, in time order; shared by every step and pad that plays it.
+    ///        Optional in JSON (omitted when empty).
+    std::vector<Marker> markers{};
     /// @brief Member-wise equality.
     /// @param other File to compare with.
     /// @return True if all fields are equal.
@@ -125,6 +149,9 @@ struct Sound {
     double startSeconds = 0.0;   ///< @brief Position in the file to start from, in seconds.
     std::optional<double> endSeconds{};  ///< @brief Position to stop at, in seconds; unset = play to the end.
     bool loop = false;                 ///< @brief Repeat start..end until stopped.
+    /// @brief With loop: what each pass does at the loop point; the seam lasts the fade-in time
+    ///        (10 ms to kMaxLoopSeamSeconds). Optional in JSON ("loopSeam": "fade" or "crossfade").
+    LoopSeam loopSeam = LoopSeam::Cut;
     double startDelaySeconds = 0.0;    ///< @brief Wait this long (seconds) after GO before starting.
     /// @brief If set, this sound drives the Art-Net timecode sent to lighting.
     ///

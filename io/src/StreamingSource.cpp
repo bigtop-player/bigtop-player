@@ -109,6 +109,18 @@ public:
         if (fromHead && tail_ && lastTailFrame_ != he) readTail(he, hint_, hint_ + 1, 1);
     }
 
+    // A loop crossfade's second read: the head only (the seam is shorter than the head), and
+    // none of read()'s state touched, so the tail's read-ahead stays where the pass is.
+    void readAside(int64_t startFrame, float* left, float* right, int frames) noexcept override {
+        const int64_t hs = head_->start, he = head_->end();
+        for (int i = 0; i < frames; ++i) {
+            const int64_t f = startFrame + i;
+            const bool inHead = f >= hs && f < he;
+            left[i] = inHead ? head_->left[static_cast<size_t>(f - hs)] * kFromInt16 : 0.0f;
+            right[i] = inHead ? head_->right[static_cast<size_t>(f - hs)] * kFromInt16 : 0.0f;
+        }
+    }
+
     /// @brief Times read() was called; collect() frees the source once it stops changing.
     /// @return The count since construction.
     /// @note Any thread.

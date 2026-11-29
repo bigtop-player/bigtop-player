@@ -137,6 +137,8 @@ juce::String StepEditor::signature() const {
     if (st.sound) {
         for (const auto& f : show.files)
             if (f.id == st.sound->file) s += text(f.path);
+        // Loop and its seam: the loop point choice is enabled and selected by them.
+        s += juce::String(st.sound->loop ? "L" : "-") + juce::String(static_cast<int>(st.sound->loopSeam));
     }
     const auto expected = controller.expectedRunningAt(index);
     for (const StepId id : expected) {
@@ -172,9 +174,17 @@ void StepEditor::refresh() {
         sig = signature();
         builtWidth_ = width;
         rebuild(sig);
-        return;
+    } else {
+        pullAll(false);
     }
-    pullAll(false);
+    if (wave_ != nullptr) {
+        // The playhead follows this step's own sound (not a fading copy, which lost the key).
+        const auto snap = session_.snapshot();
+        std::optional<double> at;
+        for (int i = 0; i < snap.numVoices; ++i)
+            if (snap.voices[i].key == id_ && !snap.voices[i].pending) at = static_cast<double>(snap.voices[i].positionFrame) / 48000.0;
+        wave_->setPlayhead(at);
+    }
 }
 
 void StepEditor::pullAll(bool force) {
@@ -191,6 +201,72 @@ void StepEditor::edit(Action action, const std::function<bool(Show&, Step&)>& ch
     if (!done) builtSignature_.clear();  // refused: fields that already moved on screen are rebuilt from the model
 }
 
+// Markers belong to the step's file: every step and pad on it sees the change.
+bool StepEditor::editFile(const std::function<bool(AudioFile&, double)>& change) {
+    const Step* st = step();
+    if (st == nullptr || !st->sound) return false;
+    const FileId file = st->sound->file;
+    const double seconds = static_cast<double>(std::max<int64_t>(session_.sources().fileLengthFrames(file), 0)) / 48000.0;
+    return session_.edit(Action::EditStructure, [&](Show& show) {
+        for (auto& f : show.files)
+            if (f.id == file) return change(f, seconds);
+        return false;
+    });
+}
+
+void StepEditor::renameMarker(size_t index, const juce::String& label) {
+    editFile([&](AudioFile& f, double) {
+        if (index >= f.markers.size() || f.markers[index].label == label.toStdString()) return false;
+        setMarkerLabel(f, index, label.toStdString());
+        return true;
+    });
+}
+
+void StepEditor::deleteMarker(size_t index) {
+    editFile([&](AudioFile& f, double) {
+        if (index >= f.markers.size()) return false;
+        removeMarker(f, index);
+        return true;
+    });
+}
+
+// A small box next to the tapped marker: its label to edit, and Delete. Non-modal (no modal
+// loops in the show app): it closes on a tap elsewhere and stores the label as it goes.
+void StepEditor::openMarkerBox(size_t index) {
+    if (!allowed(session_.mode(), Action::EditStructure) || wave_ == nullptr) return;
+    const Step* st = step();
+    if (st == nullptr || !st->sound) return;
+    const auto& files = session_.controller().show().files;
+    const auto it = std::find_if(files.begin(), files.end(), [&](const AudioFile& f) { return f.id == st->sound->file; });
+    if (it == files.end() || index >= it->markers.size()) return;
+    struct Box : juce::Component {
+        juce::TextEditor label;
+        juce::TextButton remove{tr("Delete marker")};
+        Box() {
+            addAndMakeVisible(label);
+            addAndMakeVisible(remove);
+            setSize(260, 2 * NumberField::kHeight + 12);
+        }
+        void resized() override {
+            auto r = getLocalBounds().reduced(4);
+            label.setBounds(r.removeFromTop(NumberField::kHeight));
+            r.removeFromTop(4);
+            remove.setBounds(r);
+        }
+    };
+    auto box = std::make_unique<Box>();
+    box->label.setText(juce::String::fromUTF8(it->markers[index].label.c_str()), false);
+    box->label.onTextChange = [this, index, b = box.get()] { renameMarker(index, b->label.getText().trim()); };
+    box->remove.onClick = [this, index, b = box.get()] {
+        deleteMarker(index);
+        if (auto* call = b->findParentComponentOfClass<juce::CallOutBox>()) call->dismiss();
+    };
+    const int x = wave_->xOf(it->markers[index].seconds);
+    const auto at = wave_->localAreaToGlobal(juce::Rectangle<int>(x - 4, wave_->getHeight() - WaveformEditor::kMarkerStrip, 8,
+                                                                  WaveformEditor::kMarkerStrip));
+    juce::CallOutBox::launchAsynchronously(std::move(box), at, nullptr);
+}
+
 juce::Label& StepEditor::labelAt(const juce::String& t, int x, int width, juce::Colour colour) {
     auto& l = adopt(content_, owned_, std::make_unique<juce::Label>());
     l.setText(t, juce::dontSendNotification);
@@ -199,7 +275,7 @@ juce::Label& StepEditor::labelAt(const juce::String& t, int x, int width, juce::
     return l;
 }
 
-void StepEditor::addNumber(const juce::String& label, const Spec& spec, int x, int labelWidth, int fieldWidth) {
+NumberField& StepEditor::addNumber(const juce::String& label, const Spec& spec, int x, int labelWidth, int fieldWidth) {
     if (label.isNotEmpty()) labelAt(label, x, labelWidth);
     auto& nf = adopt(content_, owned_, std::make_unique<NumberField>(spec.step, spec.lo, spec.hi, spec.format));
     nf.setBounds(x + labelWidth, y_, fieldWidth, kRow);
@@ -233,6 +309,7 @@ void StepEditor::addNumber(const juce::String& label, const Spec& spec, int x, i
     nf.onClear = [apply] { apply(std::nullopt); };
     pulls_.push_back(pull);
     pull(true);
+    return nf;
 }
 
 void StepEditor::radioRow(const std::vector<std::pair<juce::String, int>>& items, int selected, int group, bool enabled,
@@ -347,6 +424,7 @@ void StepEditor::rebuild(const juce::String& sig) {
     builtSignature_ = sig;
     const int scrollY = view_.getViewPositionY();
     pulls_.clear();
+    wave_ = nullptr;
     owned_.clear();
     y_ = 0;
     content_.setSize(view_.getMaximumVisibleWidth(), 10);
@@ -410,14 +488,15 @@ void StepEditor::rebuild(const juce::String& sig) {
         using F = NumberField::Format;
         const auto soundNumber = [&](const char* label, F f, double step, double lo, double hi, Action a, bool optional,
                                      std::function<std::optional<double>(const Sound&, const Show&)> get,
-                                     std::function<const char*(Sound&, Show&, std::optional<double>)> set) {
-            addNumber(tr(label),
+                                     std::function<const char*(Sound&, Show&, std::optional<double>)> set) -> NumberField& {
+            auto& nf = addNumber(tr(label),
                       Spec{f, step, lo, hi, a, optional,
                            [get](const Show& sh, const Step& s) { return s.sound ? get(*s.sound, sh) : std::nullopt; },
                            [set](Show& sh, Step& s, std::optional<double> v) -> const char* {
                                return s.sound ? set(*s.sound, sh, v) : NEEDS_TRANS("This step has no sound");
                            }});
             y_ += kRow + kGap;
+            return nf;
         };
         soundNumber(
             NEEDS_TRANS("Level"), F::Db, 0.5, kEditLevelMinDb, kEditLevelMaxDb, Action::EditValue, false,
@@ -460,7 +539,74 @@ void StepEditor::rebuild(const juce::String& sig) {
         pulls_.back()(true);
         y_ += kRow + kGap;
 
-        soundNumber(
+        // What each pass does at the loop point; the seam lasts the fade-in time.
+        labelAt(tr("At the loop point:"), 0, width);
+        y_ += kRow;
+        radioRow({{tr("Cut"), 1}, {tr("Fade out and in"), 2}, {tr("Crossfade"), 2}}, static_cast<int>(st.sound->loopSeam), 98,
+                 structure && st.sound->loop, [this](int choice) {
+                     edit(Action::EditStructure, [&](Show&, Step& s) {
+                         const auto seam = choice == 2 ? LoopSeam::Crossfade : choice == 1 ? LoopSeam::FadeOutIn : LoopSeam::Cut;
+                         if (!s.sound || s.sound->loopSeam == seam) return false;
+                         s.sound->loopSeam = seam;
+                         return true;
+                     });
+                 });
+        y_ += kRow + kGap;
+
+        // The waveform above Start and End: its handles commit through those fields, so a drag gets
+        // the same checks and refusals as a typed value.
+        auto& wave = adopt(content_, owned_, std::make_unique<WaveformEditor>());
+        wave_ = &wave;
+        wave.setBounds(0, y_, width, WaveformEditor::kHeight);
+        wave.setEditable(structure);
+        const FileId waveFile = st.sound->file;
+        wave.readFine = [this, waveFile](int64_t a, int64_t b, int points, std::shared_ptr<std::atomic<bool>> cancel,
+                                         std::function<void(io::Peaks)> done) {
+            session_.readPeaksRange(waveFile, a, b, points, std::move(cancel), std::move(done));
+        };
+        pulls_.push_back([this, &wave, waveFile](bool) {
+            const Step* s = step();
+            if (s == nullptr || !s->sound) return;
+            const auto frames = session_.sources().fileLengthFrames(waveFile);
+            wave.setFile(session_.peaks(waveFile), static_cast<double>(std::max<int64_t>(frames, 0)) / 48000.0);
+            wave.setRange(s->sound->startSeconds, s->sound->endSeconds);
+            for (const auto& f : session_.controller().show().files)
+                if (f.id == waveFile) wave.setMarkers(f.markers);
+        });
+        wave.onAddMarker = [this](double at) {
+            editFile([&](AudioFile& f, double length) {
+                addMarker(f, at, fill(tr("Marker %1"), {juce::String(static_cast<int>(f.markers.size()) + 1)}).toStdString(), length);
+                return true;
+            });
+            pullAll(true);
+        };
+        wave.onMarkerMoved = [this](size_t i, double at) {
+            editFile([&](AudioFile& f, double length) {
+                if (i >= f.markers.size()) return false;
+                moveMarker(f, i, at, length);
+                return true;
+            });
+            pullAll(true);
+        };
+        wave.onMarkerTapped = [this](size_t i) { openMarkerBox(i); };
+        // Markers from a DAW (Reaper's marker export) or an earlier Onyx export, onto this file.
+        auto& importMarkers = adopt(content_, owned_, std::make_unique<juce::TextButton>(tr("Import markers (CSV)...")));
+        importMarkers.setBounds(0, y_ + WaveformEditor::kHeight + kGap, 240, kRow);  // below the waveform
+        importMarkers.setEnabled(structure);
+        importMarkers.setWantsKeyboardFocus(false);
+        importMarkers.onClick = [this] {
+            markerChooser_ = std::make_unique<juce::FileChooser>(tr("Choose the marker list (CSV)"),
+                                                                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.csv");
+            markerChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                        [this](const juce::FileChooser& fc) {
+                                            if (fc.getResult() == juce::File()) return;
+                                            session_.flash(session_.importMarkers(id_, fc.getResult()));
+                                            pullAll(true);
+                                        });
+        };
+        pulls_.back()(true);
+        y_ += WaveformEditor::kHeight + kGap + kRow + kGap;  // the waveform, then Import markers
+        auto& startField = soundNumber(
             NEEDS_TRANS("Start"), F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, false,
             [](const Sound& s, const Show&) { return std::optional<double>(s.startSeconds); },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
@@ -468,7 +614,7 @@ void StepEditor::rebuild(const juce::String& sig) {
                 s.startSeconds = *v;
                 return nullptr;
             });
-        soundNumber(
+        auto& endField = soundNumber(
             NEEDS_TRANS("End"), F::MinSec, 0.5, 0.0, kMaxPositionSeconds, Action::EditStructure, true,
             [](const Sound& s, const Show&) { return s.endSeconds; },
             [](Sound& s, Show&, std::optional<double> v) -> const char* {
@@ -476,6 +622,12 @@ void StepEditor::rebuild(const juce::String& sig) {
                 s.endSeconds = v;  // empty = play to the end of the file
                 return nullptr;
             });
+        wave.onStartDragged = [&startField](double v) {
+            if (startField.onCommit) startField.onCommit(v);
+        };
+        wave.onEndDragged = [&endField](double v) {
+            if (endField.onCommit) endField.onCommit(v);
+        };
         soundNumber(
             NEEDS_TRANS("Timecode"), F::Timecode, 1.0, 0.0, 24.0 * 3600.0 * 30.0, Action::EditStructure, true,
             [](const Sound& s, const Show& sh) -> std::optional<double> {

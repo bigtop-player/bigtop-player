@@ -1,5 +1,6 @@
 // OntimeClient.cpp: see OntimeClient.h.
 #include "bigtop/io/OntimeClient.h"
+#include "bigtop/Text.h"
 
 namespace bigtop::io {
 
@@ -127,7 +128,8 @@ void OntimeClient::run() {
             if (r.start) startFailed_ = startReported_ = false;
         } else {
             state_ = State::Error;
-            error_ = status == 0 ? "no answer from " + host : "HTTP " + juce::String(status) + " from " + host;
+            error_ = juce::String::fromUTF8((status == 0 ? msg("no answer from %1", {host.toStdString()})
+                                                          : msg("HTTP %1 from %2", {std::to_string(status), host.toStdString()})).c_str());
             if (r.start) startFailed_ = true;
         }
     }

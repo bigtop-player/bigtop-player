@@ -94,4 +94,23 @@ TEST_CASE("a long name wraps to two lines and stays off the position bar") {
     CHECK(bar->getWidth() >= kRowBarFloor);
 }
 
+
+TEST_CASE("the side panel's border drags to resize it, a double-click resets it, and the width is kept") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    AppTestAccess::openEditor(app.main(), 1);
+    app.tick();
+    auto& editor = AppTestAccess::editor(app.main());
+    auto& border = AppTestAccess::sideBorder(app.main());
+    requireHittable(border);
+    const int before = editor.getWidth();
+    const juce::Point<int> from(border.getWidth() / 2, border.getHeight() / 2), to(from.x - 120, from.y);
+    press(border, from);
+    drag(border, from, to);
+    release(border, from, to);
+    CHECK(editor.getWidth() == before + 120);
+    CHECK(app.settings().sidePanelWidth() == before + 120 + border.getWidth());  // the panel, border included
+    AppTestAccess::resetSide(app.main());  // the double-click
+    CHECK(editor.getWidth() == before);
+}
 }  // namespace bigtop::app

@@ -180,13 +180,15 @@ jobs:
           $deps
           if ($deps -match '(?i)vcruntime|msvcp') { throw 'exe depends on the VC runtime DLLs' }
       # Only main and release tags publish a download; other branches stop after the build.
-      # The zip holds the exe only (no .pdb or import libs).
+      # The zip holds the exe only; its .pdb travels in a separate symbols zip, so a crash
+      # dump from a show laptop can be read later.
       - name: Collect the Windows app
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item "build/app/bigtop_app_artefacts/Release/Bigtop Player.exe" dist -ErrorAction Stop
+          Copy-Item "build/app/bigtop_app_artefacts/Release/Bigtop Player.pdb" dist -ErrorAction Stop
           "SHORT_SHA=$($env:GITHUB_SHA.Substring(0, 7))" >> $env:GITHUB_ENV
       # upload-artifact serves the folder as one zip download.
       - uses: actions/upload-artifact@v4
@@ -230,9 +232,11 @@ jobs:
         run: |
           zip="BigtopPlayer-windows-${GITHUB_REF_NAME}.zip"
           (cd dist && zip -q "../$zip" "Bigtop Player.exe")
+          symbols="BigtopPlayer-windows-${GITHUB_REF_NAME}-symbols.zip"
+          (cd dist && zip -q "../$symbols" "Bigtop Player.pdb")
           # A tag with a "-" (v0.2.0-rc1) is a release candidate: a prerelease, so "latest" stays the last final release.
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
           # Hand-written notes plus the feat/fix titles since the last release; no notes file, no release.
           bash tools/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          gh release create "$GITHUB_REF_NAME" "$zip" --repo "$GITHUB_REPOSITORY" --notes-file notes.md $pre
+          gh release create "$GITHUB_REF_NAME" "$zip" "$symbols" --repo "$GITHUB_REPOSITORY" --notes-file notes.md $pre

@@ -8,6 +8,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "bigtop/io/MidiTriggers.h"
+
 namespace bigtop::io {
 
 /// @brief Reads and writes the settings file. Every call re-reads the file,
@@ -53,6 +55,39 @@ public:
     /// @brief Remembers the Details choice; leaves the other settings alone.
     /// @param on True to show the Details lines.
     void setStepDetails(bool on);
+
+    /// @brief The ffmpeg imports use for the formats only ffmpeg reads (a tool installed
+    ///        on this computer, so kept here and not in the show).
+    /// @return The path to the ffmpeg executable, or "" to search PATH.
+    juce::String ffmpegPath() const;
+
+    /// @brief Remembers the ffmpeg path; leaves the other settings alone.
+    /// @param path The ffmpeg executable, or "" to search PATH.
+    void setFfmpegPath(const juce::String& path);
+
+    /// @brief The language picked in Settings ("de" or "en").
+    /// @return The pick, or "" while none was made (the app then follows the system).
+    juce::String language() const;
+
+    /// @brief Remembers the language pick; leaves the other settings alone.
+    /// @param code "de", "en", or "" to follow the system again.
+    void setLanguage(const juce::String& code);
+
+    /// @brief The side panel's width (editors, show settings, pads), dragged at its border.
+    /// @return Pixels, or 0 for the default.
+    int sidePanelWidth() const;
+
+    /// @brief Remembers the side panel's width; leaves the other settings alone.
+    /// @param px Pixels, or 0 for the default.
+    void setSidePanelWidth(int px);
+
+    /// @brief The learned MIDI triggers (they belong to this computer's controllers, not to a show).
+    /// @return The map; empty when none was learned.
+    MidiMap midiMap() const;
+
+    /// @brief Stores the MIDI triggers; leaves the other settings, the audio device too, alone.
+    /// @param map The map.
+    void setMidiMap(const MidiMap& map);
 
 private:
     juce::File file_;

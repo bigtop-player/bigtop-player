@@ -37,7 +37,23 @@ StepId ShowController::levelSetter(StepId sound) const noexcept {
     return it == levelSetter_.end() ? 0 : it->second;
 }
 
+namespace {
+// The seam a looping sound gets: its fade-in time, at least the declick, at most what the head covers.
+int64_t seamFramesOf(const Sound& s, double rate) {
+    return secondsToFrames(std::clamp(s.fadeInSeconds, kDeclickSeconds, kMaxLoopSeamSeconds), rate);
+}
+}  // namespace
+
 void ShowController::updateShow(Show show) {
+    // Loop edits reach the sounds playing now; everything else applies from the next GO.
+    for (const Step& now : show.steps) {
+        const auto was = std::find_if(show_.steps.begin(), show_.steps.end(), [&](const Step& s) { return s.id == now.id; });
+        if (was == show_.steps.end() || !was->sound || !now.sound) continue;
+        const Sound &a = *was->sound, &b = *now.sound;
+        const bool seamTime = b.loop && b.loopSeam != LoopSeam::Cut && a.fadeInSeconds != b.fadeInSeconds;
+        if (a.loop != b.loop || a.loopSeam != b.loopSeam || seamTime)
+            engine_.post(LoopCommand{now.id, b.loop, b.loopSeam, seamFramesOf(b, engine_.sampleRate())});
+    }
     // Remember the next step by id: its index changes when steps are inserted or moved.
     const bool hadNext = next_ < static_cast<int>(show_.steps.size());
     const StepId nextId = hadNext ? show_.steps[static_cast<size_t>(next_)].id : 0;
@@ -102,6 +118,11 @@ bool ShowController::makeStart(StartSpec& out, VoiceKey key, const Sound& sound)
     out = StartSpec{key, src, start, end, sound.loop, toGain(sound.levelDb, sound.file),
                     toFrames(sound.fadeInSeconds), toFrames(sound.startDelaySeconds),
                     sound.timecodeStart.has_value(), sound.timecodeStart.value_or(Timecode{})};
+    if (sound.loop && sound.loopSeam != LoopSeam::Cut) {
+        // The seam lasts the fade-in: at least the declick, at most what the head in RAM covers.
+        out.loopSeam = sound.loopSeam;
+        out.seamFrames = seamFramesOf(sound, engine_.sampleRate());
+    }
     return true;
 }
 

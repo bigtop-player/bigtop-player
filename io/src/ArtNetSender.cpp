@@ -1,6 +1,7 @@
 // ArtNetSender.cpp: the timecode sender loop, adapter listing and the real
 // UDP socket.
 #include "bigtop/io/ArtNetSender.h"
+#include "bigtop/Text.h"
 
 #include <algorithm>
 #include <chrono>
@@ -194,7 +195,7 @@ void ArtNetSender::step(Micros now) {
             }
             // Keep sending through the default route rather than go silent.
             if (!found) {
-                note = "Art-Net: adapter " + adapter + " missing, using default";
+                note = juce::String::fromUTF8(msg("Art-Net: adapter %1 missing, using default", {adapter.toStdString()}).c_str());
                 adapter.clear();
             }
         }
@@ -217,7 +218,7 @@ void ArtNetSender::step(Micros now) {
     if (!tc) {
         lastSent_.reset();  // the next driver sends its first frame at once
         failed_ = false;
-        setStatus(ArtNetStatus::State::Idle, adapterNote_.isEmpty() ? juce::String("Art-Net: idle") : adapterNote_);
+        setStatus(ArtNetStatus::State::Idle, adapterNote_.isEmpty() ? juce::String::fromUTF8(msg("Art-Net: idle").c_str()) : adapterNote_);
         return;
     }
 
@@ -236,7 +237,8 @@ void ArtNetSender::step(Micros now) {
         bound_ = out_->bind(boundTo_);
         if (!bound_) {
             failed_ = true;
-            setStatus(ArtNetStatus::State::Error, "Art-Net: cannot use " + (boundTo_.isEmpty() ? juce::String("default adapter") : "network adapter " + boundTo_));
+            setStatus(ArtNetStatus::State::Error, juce::String::fromUTF8((boundTo_.isEmpty() ? msg("Art-Net: cannot use default adapter")
+                                                                                   : msg("Art-Net: cannot use network adapter %1", {boundTo_.toStdString()})).c_str()));
             return;
         }
     }
@@ -244,12 +246,12 @@ void ArtNetSender::step(Micros now) {
     if (!out_->send(destination_, packet.data(), static_cast<int>(packet.size()))) {
         failed_ = true;
         bound_ = false;  // a pulled cable can leave the socket dead: the retry binds a fresh one
-        setStatus(ArtNetStatus::State::Error, "Art-Net: send to " + destination_ + " failed");
+        setStatus(ArtNetStatus::State::Error, juce::String::fromUTF8(msg("Art-Net: send to %1 failed", {destination_.toStdString()}).c_str()));
         return;
     }
     failed_ = false;
     lastSent_ = *tc;
-    setStatus(ArtNetStatus::State::Sending, adapterNote_.isEmpty() ? juce::String("Art-Net: sending") : adapterNote_);
+    setStatus(ArtNetStatus::State::Sending, adapterNote_.isEmpty() ? juce::String::fromUTF8(msg("Art-Net: sending").c_str()) : adapterNote_);
 }
 
 }  // namespace bigtop::io

@@ -1,5 +1,6 @@
 // StepDetails.cpp: the wording rules of the Details lines, one function per kind of line.
 #include "bigtop/StepDetails.h"
+#include "bigtop/Text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,26 +25,26 @@ std::string db(double v) {
 std::string seconds(double v) { return formatDecimal(v) + " s"; }
 
 // "in 2.0 s", or "immediately" for 0 s (the engine's 10 ms declick is not worth a word).
-std::string within(double v) { return v > 0.0 ? "in " + seconds(v) : "immediately"; }
+std::string within(double v) { return v > 0.0 ? msg("in %1", {seconds(v)}) : msg("immediately"); }
 
 std::string targetName(const Show& show, StepId id) {
     const auto it = std::find_if(show.steps.begin(), show.steps.end(), [&](const Step& s) { return s.id == id; });
-    if (it == show.steps.end()) return "a deleted step";  // the editor greys such a change; say what it refers to
-    if (it->name.empty()) return "step " + std::to_string(it - show.steps.begin() + 1);  // the number the row shows
+    if (it == show.steps.end()) return msg("a deleted step");  // the editor greys such a change; say what it refers to
+    if (it->name.empty()) return msg("step %1", {std::to_string(it - show.steps.begin() + 1)});  // the number the row shows
     return it->name;
 }
 
 DetailLine soundLine(const Show& show, const Sound& sound, bool fileMissing) {
     const auto file = std::find_if(show.files.begin(), show.files.end(), [&](const AudioFile& f) { return f.id == sound.file; });
-    DetailLine line{file == show.files.end() ? "unknown file" : file->path.substr(file->path.find_last_of('/') + 1),
+    DetailLine line{file == show.files.end() ? msg("unknown file") : file->path.substr(file->path.find_last_of('/') + 1),
                     fileMissing || file == show.files.end()};
     const auto add = [&](const std::string& fact) { line.text += kDot + fact; };
     if (formatDecimal(sound.levelDb) != "0.0") add(db(sound.levelDb));
-    if (sound.fadeInSeconds > 0.0) add("fade in " + seconds(sound.fadeInSeconds));
-    if (sound.startDelaySeconds > 0.0) add("wait " + seconds(sound.startDelaySeconds));
+    if (sound.fadeInSeconds > 0.0) add(msg("fade in %1", {seconds(sound.fadeInSeconds)}));
+    if (sound.startDelaySeconds > 0.0) add(msg("wait %1", {seconds(sound.startDelaySeconds)}));
     if (sound.startSeconds > 0.0 || sound.endSeconds)
-        add(formatMinSec(sound.startSeconds) + kDash + (sound.endSeconds ? formatMinSec(*sound.endSeconds) : "end"));
-    if (sound.loop) add("loop");
+        add(formatMinSec(sound.startSeconds) + kDash + (sound.endSeconds ? formatMinSec(*sound.endSeconds) : msg("end")));
+    if (sound.loop) add(msg("loop"));
     if (const auto& tc = sound.timecodeStart) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "TC %02d:%02d:%02d:%02d", tc->h, tc->m, tc->s, tc->f);
@@ -104,12 +105,12 @@ std::vector<DetailLine> describeStep(const Show& show, std::size_t index, bool f
         if (c.kind == ChangeKind::Level)
             lines.push_back({targetName(show, c.target) + kArrow + db(c.levelDb) + " " + within(c.seconds), false});
         else if (c.kind == ChangeKind::FadeOut)
-            lines.push_back({targetName(show, c.target) + " fades out " + within(c.seconds), false});
+            lines.push_back({msg("%1 fades out %2", {targetName(show, c.target), within(c.seconds)}), false});
     }
     // Everything else: only when a sound would really be left to fade (not named, not this step's own).
     const auto running = runningNow ? *runningNow : runningBefore(show, index);
     const bool leftOver = std::any_of(running.begin(), running.end(), [&](StepId id) { return id != step.id && !names(step, id); });
-    if (step.others.kind == ChangeKind::FadeOut && leftOver) lines.push_back({"everything else fades out " + within(step.others.seconds), false});
+    if (step.others.kind == ChangeKind::FadeOut && leftOver) lines.push_back({msg("everything else fades out %1", {within(step.others.seconds)}), false});
     return lines;
 }
 

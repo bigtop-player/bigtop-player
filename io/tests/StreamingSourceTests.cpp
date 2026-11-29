@@ -173,6 +173,28 @@ TEST_CASE("Streaming: a loop wraps from its end back to the head without silence
     CHECK(fx.provider->dropouts() == before);
 }
 
+TEST_CASE("Streaming: a crossfade's reads aside from the head leave the tail where it is") {
+    Fixture fx;
+    fx.thread.startThread();
+    SoundSource* s = fx.provider->sourceFor(2, 1, 48000);
+    REQUIRE(s != nullptr);
+    REQUIRE(readWhenReady(*s, 48000, 10 * 48000));
+    // A 2 s crossfade near 10 s: each block reads the tail on and the head aside, as the engine does.
+    const uint32_t before = fx.provider->dropouts();
+    int64_t badTail = 0, badHead = 0;
+    float l[512], r[512];
+    for (int64_t k = 0; k < 2 * 48000; k += 512) {
+        badTail += mismatches(*s, 10 * 48000 + k, 10 * 48000 + k + 512);
+        s->readAside(48000 + k, l, r, 512);
+        for (int i = 0; i < 512; ++i)
+            if (!same(l[i], leftAt(48000 + k + i)) || !same(r[i], -leftAt(48000 + k + i))) ++badHead;
+        juce::Thread::sleep(1);
+    }
+    CHECK(badTail == 0);
+    CHECK(badHead == 0);
+    CHECK(fx.provider->dropouts() == before);
+}
+
 TEST_CASE("Streaming: a seek into the tail reads silence first, then the right audio") {
     Fixture fx;
     fx.thread.startThread();

@@ -36,15 +36,26 @@ void AppSettings::setLastShow(const juce::File& dir) {
     store(*root);
 }
 
+namespace {
+constexpr const char* kMidiTag = "midi";
+}  // namespace
+
+// The audio state is JUCE's own element (DEVICESETUP); the root also holds the MIDI map, so
+// each is found and replaced by its tag, never as "the first child".
 std::unique_ptr<juce::XmlElement> AppSettings::audioDeviceState() const {
     const auto root = load();
-    if (const auto* child = root->getFirstChildElement()) return std::make_unique<juce::XmlElement>(*child);
+    for (const auto* child : root->getChildIterator())
+        if (!child->hasTagName(kMidiTag)) return std::make_unique<juce::XmlElement>(*child);
     return nullptr;
 }
 
 void AppSettings::setAudioDeviceState(const juce::XmlElement& state) {
     auto root = load();
-    root->deleteAllChildElements();
+    for (auto* child = root->getFirstChildElement(); child != nullptr;) {
+        auto* next = child->getNextElement();
+        if (!child->hasTagName(kMidiTag)) root->removeChildElement(child, true);
+        child = next;
+    }
     root->addChildElement(new juce::XmlElement(state));
     store(*root);
 }
@@ -63,6 +74,42 @@ bool AppSettings::stepDetails() const { return load()->getBoolAttribute("stepDet
 void AppSettings::setStepDetails(bool on) {
     auto root = load();
     root->setAttribute("stepDetails", on);
+    store(*root);
+}
+
+juce::String AppSettings::ffmpegPath() const { return load()->getStringAttribute("ffmpegPath"); }
+
+void AppSettings::setFfmpegPath(const juce::String& path) {
+    auto root = load();
+    root->setAttribute("ffmpegPath", path);
+    store(*root);
+}
+
+int AppSettings::sidePanelWidth() const { return load()->getIntAttribute("sidePanelWidth", 0); }
+
+void AppSettings::setSidePanelWidth(int px) {
+    auto root = load();
+    root->setAttribute("sidePanelWidth", px);
+    store(*root);
+}
+
+juce::String AppSettings::language() const { return load()->getStringAttribute("language"); }
+
+void AppSettings::setLanguage(const juce::String& code) {
+    auto root = load();
+    root->setAttribute("language", code);
+    store(*root);
+}
+
+MidiMap AppSettings::midiMap() const {
+    const auto root = load();
+    return MidiMap::fromXml(root->getChildByName(kMidiTag));
+}
+
+void AppSettings::setMidiMap(const MidiMap& map) {
+    auto root = load();
+    if (auto* old = root->getChildByName(kMidiTag)) root->removeChildElement(old, true);
+    root->addChildElement(map.toXml().release());
     store(*root);
 }
 

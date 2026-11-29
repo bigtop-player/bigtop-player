@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "bigtop/io/AppSettings.h"
+#include "bigtop/io/MidiTriggers.h"
 
 using bigtop::io::AppSettings;
 
@@ -77,4 +78,45 @@ TEST_CASE("The stored last-show path is kept when the folder is gone") {
     CHECK_FALSE(s.lastShow().has_value());
     CHECK(s.lastShowPath() == show.getFullPathName());
     dir.deleteRecursively();
+}
+
+TEST_CASE("The ffmpeg path is stored, empty by default") {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("bigtop_settings_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".xml");
+    bigtop::io::AppSettings s(file);
+    CHECK(s.ffmpegPath().isEmpty());
+    s.setFfmpegPath("C:/Tools/ffmpeg/bin/ffmpeg.exe");
+    CHECK(bigtop::io::AppSettings(file).ffmpegPath() == "C:/Tools/ffmpeg/bin/ffmpeg.exe");
+    file.deleteFile();
+}
+
+TEST_CASE("The MIDI map is stored and survives a change of audio device") {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("bigtop_settings_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".xml");
+    bigtop::io::AppSettings s(file);
+    bigtop::io::MidiMap map;
+    const bigtop::io::MidiBinding b{"Wing", 0, bigtop::io::MidiBinding::Kind::Note, 1, 60};
+    map.learn({bigtop::io::MidiControl::Go}, b);
+    s.setMidiMap(map);
+    juce::XmlElement device("DEVICESETUP");
+    device.setAttribute("audioOutputDeviceName", "Desk USB");
+    s.setAudioDeviceState(device);
+    bigtop::io::AppSettings again(file);
+    CHECK(again.midiMap().find(b) == std::optional<bigtop::io::MidiTarget>(bigtop::io::MidiTarget{bigtop::io::MidiControl::Go}));
+    const auto state = again.audioDeviceState();
+    REQUIRE(state != nullptr);
+    CHECK(state->getStringAttribute("audioOutputDeviceName") == "Desk USB");
+    s.setMidiMap(map);  // and the other way round: storing the map keeps the device
+    CHECK(bigtop::io::AppSettings(file).audioDeviceState() != nullptr);
+    file.deleteFile();
+}
+
+TEST_CASE("The language pick is stored, empty while never picked") {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("bigtop_settings_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".xml");
+    bigtop::io::AppSettings s(file);
+    CHECK(s.language().isEmpty());
+    s.setLanguage("de");
+    CHECK(bigtop::io::AppSettings(file).language() == "de");
+    file.deleteFile();
 }

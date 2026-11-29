@@ -18,6 +18,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "NumberField.h"
+#include "WaveformEditor.h"
 #include "ShowSession.h"
 #include "Language.h"
 
@@ -67,12 +68,16 @@ private:
     juce::String signature() const;
     void rebuild(const juce::String& signature);
     void edit(Action action, const std::function<bool(Show&, Step&)>& change);
-    void addNumber(const juce::String& label, const Spec& spec, int x = 0, int labelWidth = 120, int fieldWidth = 220);
+    NumberField& addNumber(const juce::String& label, const Spec& spec, int x = 0, int labelWidth = 120, int fieldWidth = 220);
     void addChangeRow(StepId target, int row);
     void radioRow(const std::vector<std::pair<juce::String, int>>& items, int selected, int group, bool enabled,
                   const std::function<void(int)>& pick, juce::TextButton** first = nullptr);
     juce::Label& labelAt(const juce::String& text, int x, int width, juce::Colour colour = juce::Colours::white);
     void pullAll(bool force);
+    bool editFile(const std::function<bool(AudioFile&, double fileSeconds)>& change);
+    void renameMarker(size_t index, const juce::String& label);
+    void deleteMarker(size_t index);
+    void openMarkerBox(size_t index);
 
     ShowSession& session_;
     StepId id_ = 0;
@@ -85,6 +90,8 @@ private:
     juce::String builtSignature_;
     int builtWidth_ = -1;
     int y_ = 0;  // layout cursor while building
+    WaveformEditor* wave_ = nullptr;  // in owned_; null for a step without sound
+    std::unique_ptr<juce::FileChooser> markerChooser_;  // kept alive while the async chooser runs
 };
 
 }  // namespace bigtop::app

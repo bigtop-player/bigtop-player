@@ -1,5 +1,6 @@
 // ShowArchive.cpp: export/import of a show as a .bigtop.zip, and the originals in sources/.
 #include "bigtop/io/ShowArchive.h"
+#include "bigtop/Text.h"
 
 #include <memory>
 #include <set>
@@ -92,7 +93,7 @@ ArchiveResult exportShow(const juce::File& showDir, const Show& show, const juce
         const auto size = static_cast<juce::int64>(text.size());
         add({"show.json", {}, std::move(text), true, size});
     } catch (const std::exception& e) {
-        return {false, std::string("The show cannot be written: ") + e.what()};
+        return {false, msg("The show cannot be written: %1", {e.what()})};
     }
     if (const auto state = showDir.getChildFile("state.json"); state.existsAsFile()) {
         auto text = editModeState(state);
@@ -117,7 +118,7 @@ ArchiveResult exportShow(const juce::File& showDir, const Show& show, const juce
         if (!src.existsAsFile()) {
             src = inside(showDir, flac);
             rel = flac;
-            if (src == juce::File()) return {false, "An audio path leaves the show folder: " + f.path};
+            if (src == juce::File()) return {false, msg("An audio path leaves the show folder: %1", {f.path})};
             if (!src.existsAsFile()) {  // nothing to carry; the step is red in the app too
                 omitted.push_back(f.path);
                 continue;
@@ -132,8 +133,8 @@ ArchiveResult exportShow(const juce::File& showDir, const Show& show, const juce
     for (const auto& e : entries) total += e.size + 76 + 2 * static_cast<juce::int64>(e.name.getNumBytesAsUTF8());
     total += 22;
     if (total > kZipLimit)
-        return {false, "The show's audio adds up to more than 4 GB, which one zip cannot hold (" +
-                           juce::File::descriptionOfSizeInBytes(total).toStdString() + ")."};
+        return {false, msg("The show's audio adds up to more than 4 GB, which one zip cannot hold (%1).",
+                           {juce::File::descriptionOfSizeInBytes(total).toStdString()})};
 
     // Build the zip next to the target so the final rename stays on one disk.
     const auto tmp = tmpOf(zipTarget);
@@ -152,29 +153,29 @@ ArchiveResult exportShow(const juce::File& showDir, const Show& show, const juce
     tmp.deleteFile();
     {
         juce::FileOutputStream out(tmp);
-        if (out.failedToOpen()) return fail("Cannot write " + tmp.getFullPathName().toStdString());
-        if (!builder.writeToStream(out, nullptr)) return fail("Writing the zip failed (disk full?)");
+        if (out.failedToOpen()) return fail(msg("Cannot write %1", {tmp.getFullPathName().toStdString()}));
+        if (!builder.writeToStream(out, nullptr)) return fail(msg("Writing the zip failed (disk full?)"));
         out.flush();
-        if (out.getStatus().failed()) return fail("Writing the zip failed (disk full?)");
+        if (out.getStatus().failed()) return fail(msg("Writing the zip failed (disk full?)"));
     }
     // Read it back like an importer would: every entry present with its size.
     {
         juce::ZipFile check(tmp);
-        if (check.getNumEntries() != static_cast<int>(entries.size())) return fail("The written zip did not read back correctly");
+        if (check.getNumEntries() != static_cast<int>(entries.size())) return fail(msg("The written zip did not read back correctly"));
         for (const auto& e : entries) {
             const auto i = check.getIndexOfFileName(e.name);
             if (i < 0 || check.getEntry(i)->uncompressedSize != e.size)
-                return fail("The written zip did not read back correctly: " + e.name.toStdString());
+                return fail(msg("The written zip did not read back correctly: %1", {e.name.toStdString()}));
         }
     }
-    if (!tmp.replaceFileIn(zipTarget)) return fail("Cannot write " + zipTarget.getFullPathName().toStdString());
+    if (!tmp.replaceFileIn(zipTarget)) return fail(msg("Cannot write %1", {zipTarget.getFullPathName().toStdString()}));
     return {true, {}, std::move(omitted)};
 }
 
 ArchiveResult importShow(const juce::File& zipFile, const juce::File& emptyDir) {
     if (emptyDir.exists() && (!emptyDir.isDirectory() || emptyDir.getNumberOfChildFiles(juce::File::findFilesAndDirectories) > 0))
-        return {false, "The folder is not empty."};  // nothing of ours inside: touch nothing
-    if (!emptyDir.createDirectory().wasOk()) return {false, "Cannot create the folder."};
+        return {false, msg("The folder is not empty.")};  // nothing of ours inside: touch nothing
+    if (!emptyDir.createDirectory().wasOk()) return {false, msg("Cannot create the folder.")};
     const auto refuse = [&](std::string why) {
         clear(emptyDir);
         return ArchiveResult{false, std::move(why)};
@@ -183,17 +184,17 @@ ArchiveResult importShow(const juce::File& zipFile, const juce::File& emptyDir) 
     // Scoped: the zip file handle must be closed before the caller may delete the zip.
     juce::ZipFile zip(zipFile);
     // A file that is not a zip, or whose end (central directory) is cut off, lists no entries.
-    if (zip.getNumEntries() == 0) return refuse("Not a readable Bigtop show zip (damaged or empty).");
+    if (zip.getNumEntries() == 0) return refuse(msg("Not a readable Bigtop show zip (damaged or empty)."));
 
     // Check every name before unpacking any, so a hostile zip writes nothing at all.
     std::set<juce::String> seen;
     for (int i = 0; i < zip.getNumEntries(); ++i) {
         const auto& name = zip.getEntry(i)->filename;
         const auto dest = inside(emptyDir, name);
-        if (dest == juce::File()) return refuse("The zip holds an unsafe path: " + name.toStdString());
+        if (dest == juce::File()) return refuse(msg("The zip holds an unsafe path: %1", {name.toStdString()}));
         // Two entries for one file (Windows ignores case; "a/../b" is "b") would land in one
         // file, the second appended to the first: compare where they land, not how they are spelt.
-        if (!seen.insert(dest.getFullPathName().toLowerCase()).second) return refuse("The zip holds the same name twice: " + name.toStdString());
+        if (!seen.insert(dest.getFullPathName().toLowerCase()).second) return refuse(msg("The zip holds the same name twice: %1", {name.toStdString()}));
     }
     for (int i = 0; i < zip.getNumEntries(); ++i) {
         const auto* entry = zip.getEntry(i);
@@ -203,17 +204,17 @@ ArchiveResult importShow(const juce::File& zipFile, const juce::File& emptyDir) 
             continue;
         }
         const std::unique_ptr<juce::InputStream> in(zip.createStreamForEntry(i));
-        if (in == nullptr) return refuse("The zip is damaged: " + entry->filename.toStdString());
+        if (in == nullptr) return refuse(msg("The zip is damaged: %1", {entry->filename.toStdString()}));
         dest.getParentDirectory().createDirectory();
         juce::FileOutputStream out(dest);
-        if (out.failedToOpen()) return refuse("Cannot write " + dest.getFullPathName().toStdString());
+        if (out.failedToOpen()) return refuse(msg("Cannot write %1", {dest.getFullPathName().toStdString()}));
         // A cut-off or corrupt entry decodes to fewer bytes than it announces.
         if (out.writeFromInputStream(*in, -1) != entry->uncompressedSize)
-            return refuse("The zip is damaged: " + entry->filename.toStdString());
+            return refuse(msg("The zip is damaged: %1", {entry->filename.toStdString()}));
     }
 
     const auto showJson = emptyDir.getChildFile("show.json");
-    if (!showJson.existsAsFile()) return refuse("The zip has no show.json.");
+    if (!showJson.existsAsFile()) return refuse(msg("The zip has no show.json."));
     Show show;
     try {
         show = fromJson(showJson.loadFileAsString().toStdString());
@@ -224,11 +225,11 @@ ArchiveResult importShow(const juce::File& zipFile, const juce::File& emptyDir) 
     for (const auto& f : show.files)
         for (const auto* p : {&f.path, &f.sourcePath})
             if (!p->empty() && inside(emptyDir, juce::String::fromUTF8(p->c_str())) == juce::File())
-                return refuse("show.json names a path outside the folder: " + *p);
+                return refuse(msg("show.json names a path outside the folder: %1", {*p}));
 
     // Normalised here too, not only on export: a zip from elsewhere may say Show mode.
     if (const auto state = emptyDir.getChildFile("state.json"); state.existsAsFile() && !state.replaceWithText(editModeState(state)))
-        return refuse("Cannot write " + state.getFullPathName().toStdString());
+        return refuse(msg("Cannot write %1", {state.getFullPathName().toStdString()}));
 
     emptyDir.getChildFile("audio").createDirectory();
     emptyDir.getChildFile("backups").createDirectory();

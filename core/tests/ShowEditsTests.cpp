@@ -267,3 +267,32 @@ TEST_CASE("The level for new steps defaults to -6 dB, also for an older show, an
     show.settings.newStepLevelDb = -3.0;
     CHECK(fromJson(toJson(show)).settings.newStepLevelDb == -3.0);
 }
+
+TEST_CASE("Markers are kept in time order and clamped to the file", "[markers]") {
+    AudioFile f{1, "audio/a.flac", 0.0};
+    CHECK(addMarker(f, 30.0, "Bridge", 60.0) == 0);
+    CHECK(addMarker(f, 10.0, "Verse", 60.0) == 0);
+    CHECK(addMarker(f, 99.0, "Past the end", 60.0) == 2);
+    CHECK(addMarker(f, -5.0, "Before the start", 60.0) == 0);
+    REQUIRE(f.markers.size() == 4);
+    CHECK(f.markers[0].seconds == 0.0);
+    CHECK(f.markers[1].label == "Verse");
+    CHECK(f.markers[3].seconds == 60.0);
+}
+
+TEST_CASE("Moving a marker keeps the order; label and remove act on one marker", "[markers]") {
+    AudioFile f{1, "audio/a.flac", 0.0};
+    addMarker(f, 10.0, "A", 60.0);
+    addMarker(f, 20.0, "B", 60.0);
+    REQUIRE(f.markers.size() == 2);
+    CHECK(moveMarker(f, 0, 25.0, 60.0) == 1);  // A now after B
+    CHECK(f.markers[0].label == "B");
+    setMarkerLabel(f, 1, "A2");
+    CHECK(f.markers[1].label == "A2");
+    removeMarker(f, 0);
+    REQUIRE(f.markers.size() == 1);
+    CHECK(f.markers[0].label == "A2");
+    removeMarker(f, 5);  // out of range: nothing happens
+    setMarkerLabel(f, 5, "x");
+    CHECK(f.markers.size() == 1);
+}

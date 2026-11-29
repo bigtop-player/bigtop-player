@@ -144,6 +144,7 @@ json toJsonValue(const Sound& s) {
            {"startDelaySeconds", s.startDelaySeconds}, {"ontimeCue", s.ontimeCue}};
     if (s.endSeconds) j["endSeconds"] = *s.endSeconds;
     if (s.timecodeStart) j["timecodeStart"] = timecodeText(*s.timecodeStart);
+    if (s.loopSeam != LoopSeam::Cut) j["loopSeam"] = s.loopSeam == LoopSeam::FadeOutIn ? "fade" : "crossfade";  // optional: older builds loop as Cut
     return j;
 }
 
@@ -156,6 +157,12 @@ Sound soundFrom(const json& j, const std::string& where) {
     s.startSeconds = getNum(j, "startSeconds", s.startSeconds, where);
     s.endSeconds = getOptNum(j, "endSeconds", where);
     s.loop = getBool(j, "loop", where);
+    if (find(j, "loopSeam")) {
+        const auto v = getStr(j, "loopSeam", where);
+        if (v == "fade") s.loopSeam = LoopSeam::FadeOutIn;
+        else if (v == "crossfade") s.loopSeam = LoopSeam::Crossfade;
+        else if (v != "cut") fail(where + ".loopSeam", "must be cut, fade or crossfade");
+    }
     s.startDelaySeconds = getNum(j, "startDelaySeconds", s.startDelaySeconds, where);
     if (const json* tc = find(j, "timecodeStart")) {
         if (!tc->is_string()) fail(where + ".timecodeStart", "expected a string");
@@ -269,6 +276,16 @@ Show parse(const json& root) {
         f.sourceHash = getStr(files[i], "sourceHash", w);
         f.importVersion = getInt(files[i], "importVersion", f.importVersion, w);
         f.sourcePath = getStr(files[i], "sourcePath", w);
+        const json& markers = arrayAt(files[i], "markers", empty);
+        for (size_t m = 0; m < markers.size(); ++m) {
+            const std::string mw = w + ".markers[" + std::to_string(m) + "]";
+            requireObject(markers[m], mw);
+            const json* at = find(markers[m], "s");
+            if (!at) fail(mw + ".s", "missing");
+            f.markers.push_back({number(*at, mw + ".s"), getStr(markers[m], "label", mw)});
+        }
+        // A hand-edited file may list them in any order; everything else relies on time order.
+        std::stable_sort(f.markers.begin(), f.markers.end(), [](const Marker& a, const Marker& b) { return a.seconds < b.seconds; });
         // Duplicate ids would make Sound::file ambiguous.
         if (!fileIds.insert(f.id).second) fail(w + ".id", "duplicate file id");
         show.files.push_back(std::move(f));
@@ -320,6 +337,11 @@ std::string toJson(const Show& show) {
         json j{{"id", f.id}, {"path", f.path}, {"trimDb", f.trimDb}, {"sourceHash", f.sourceHash},
                {"importVersion", f.importVersion}};
         if (!f.sourcePath.empty()) j["sourcePath"] = f.sourcePath;  // optional: older builds never wrote it
+        if (!f.markers.empty()) {
+            json ms = json::array();
+            for (const Marker& m : f.markers) ms.push_back({{"s", m.seconds}, {"label", m.label}});
+            j["markers"] = std::move(ms);
+        }
         files.push_back(std::move(j));
     }
     for (const Step& s : show.steps) steps.push_back(toJsonValue(s));

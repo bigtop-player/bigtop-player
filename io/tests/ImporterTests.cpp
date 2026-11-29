@@ -10,6 +10,8 @@
 #include <cstring>
 #include <memory>
 #include <string_view>
+#include <atomic>
+#include <thread>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -450,7 +452,7 @@ TEST_CASE("Without ffmpeg an m4a is refused with the install hint") {
     const auto src = t.dir.getChildFile("song.m4a"), dst = t.dir.getChildFile("out.flac");
     REQUIRE(src.replaceWithText("not audio"));
     // A folder without ffmpeg, so the machine's ffmpeg (on PATH or, on macOS, in Homebrew's folders) is not found.
-    const auto r = convertToShowAudio(src, dst, {}, t.dir.getFullPathName());
+    const auto r = convertToShowAudio(src, dst, {}, ImportOptions{{}, nullptr, t.dir.getFullPathName()});
     CHECK_FALSE(r.ok);
     CHECK(r.error == "Cannot read song.m4a: install ffmpeg to import this format");
     CHECK_FALSE(dst.exists());
@@ -501,4 +503,53 @@ TEST_CASE("A file whose name hides its format imports through ffmpeg") {
     INFO(r.error);
     REQUIRE(r.ok);
     CHECK(std::abs(readAll(dst).getNumSamples() - 48000) <= 2048);
+}
+
+TEST_CASE("A cancelled ffmpeg import ends within 1 s and leaves nothing") {
+    TempDir t;
+    const auto src = t.dir.getChildFile("song.m4a"), dst = t.dir.getChildFile("out.flac");
+    REQUIRE(src.replaceWithText("not audio"));
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> done{false};
+    ImportResult r;
+    std::thread worker([&] {
+        r = convertToShowAudio(src, dst, {}, ImportOptions{BIGTOP_FAKE_FFMPEG, &cancel});
+        done = true;
+    });
+    juce::Thread::sleep(200);
+    const auto cancelledAt = juce::Time::getMillisecondCounterHiRes();
+    cancel = true;
+    // A guard well above the limit, so a failing build does not hang for the 2 min timeout.
+    while (!done && juce::Time::getMillisecondCounterHiRes() - cancelledAt < 5000) juce::Thread::sleep(10);
+    const auto took = juce::Time::getMillisecondCounterHiRes() - cancelledAt;
+    if (!done) cancel = true;
+    worker.join();
+    CHECK(took < 1000);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(dst.exists());
+    CHECK_FALSE(dst.withFileExtension(".flac.tmp").exists());
+    CHECK_FALSE(dst.withFileExtension(".ffmpeg.tmp.wav").exists());
+}
+
+TEST_CASE("A cancelled WAV import stops and leaves nothing") {
+    TempDir t;
+    const auto src = t.dir.getChildFile("long.wav"), dst = t.dir.getChildFile("out.flac");
+    writeWav(src, 44100.0, 2, 44100 * 5);
+    const std::atomic<bool> cancel{true};
+    const auto r = convertToShowAudio(src, dst, {}, ImportOptions{{}, &cancel});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error == "cancelled");
+    CHECK_FALSE(dst.exists());
+    CHECK_FALSE(dst.withFileExtension(".flac.tmp").exists());
+}
+
+TEST_CASE("A set ffmpeg path that is no file fails with its path") {
+    TempDir t;
+    const auto src = t.dir.getChildFile("song.m4a"), dst = t.dir.getChildFile("out.flac");
+    REQUIRE(src.replaceWithText("not audio"));
+    const auto missing = t.dir.getChildFile("nowhere").getChildFile(kFfmpegName).getFullPathName();
+    const auto r = convertToShowAudio(src, dst, {}, ImportOptions{missing, nullptr});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error == "ffmpeg not found at " + missing.toStdString());
+    CHECK_FALSE(dst.exists());
 }

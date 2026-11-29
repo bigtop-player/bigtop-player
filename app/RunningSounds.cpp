@@ -52,6 +52,13 @@ public:
         repaint();
     }
 
+    /// Sets the file's markers (time order), drawn as lines with their labels where there is room.
+    void setMarkers(const std::vector<Marker>& markers) {
+        if (markers == markers_) return;
+        markers_ = markers;
+        repaint();
+    }
+
     /// Sets the file's waveform summary (null = none yet: the plain bar is drawn).
     void setPeaks(std::shared_ptr<const io::Peaks> peaks) {
         if (peaks == peaks_) return;
@@ -88,6 +95,7 @@ public:
             g.setColour(juce::Colour(0xff4a9eff));
             g.fillRect(track.withRight(x));
         }
+        paintMarkers(g, track);
         g.setColour(juce::Colours::white);
         g.fillRect(x - 1.5f, headTop, 3.0f, headBottom - headTop);
     }
@@ -123,6 +131,27 @@ public:
     }
 
 private:
+    // Markers in the range: a thin line each; a label where it fits before the next marker
+    // (at least 40 px), so the operator sees what is coming without the bar getting busy.
+    void paintMarkers(juce::Graphics& g, juce::Rectangle<float> track) {
+        if (end_ <= start_ || markers_.empty()) return;
+        g.setFont(juce::FontOptions(11.0f));
+        const auto xAt = [&](double seconds) {
+            const double f = (seconds * io::kEngineSampleRate - static_cast<double>(start_)) / static_cast<double>(end_ - start_);
+            return track.getX() + static_cast<float>(f) * track.getWidth();
+        };
+        for (size_t i = 0; i < markers_.size(); ++i) {
+            const float x = xAt(markers_[i].seconds);
+            if (x < track.getX() || x > track.getRight()) continue;
+            g.setColour(juce::Colour(0xffffd23f).withAlpha(0.8f));
+            g.fillRect(x - 0.5f, 0.0f, 1.0f, static_cast<float>(getHeight()));
+            const float next = i + 1 < markers_.size() ? std::min(xAt(markers_[i + 1].seconds), track.getRight()) : track.getRight();
+            if (next - x >= 40.0f)
+                g.drawText(juce::String::fromUTF8(markers_[i].label.c_str()), juce::Rectangle<float>(x + 3.0f, 0.0f, next - x - 4.0f, 13.0f),
+                           juce::Justification::topLeft, true);
+        }
+    }
+
     // The waveform across the bar's full height, one min/max line per pixel column of the
     // track: blue left of the playhead (played), grey right of it.
     void paintWave(juce::Graphics& g, juce::Rectangle<float> track, float playX) {
@@ -151,6 +180,7 @@ private:
     int cachedCols_ = -1;
     int64_t cachedStart_ = 0, cachedEnd_ = 0;
     std::vector<float> lo_, hi_;
+    std::vector<Marker> markers_;
     int64_t start_ = 0, end_ = 0, position_ = 0;
     bool dragging_ = false;
     int dragX_ = 0;
@@ -277,9 +307,12 @@ public:
         int64_t start = 0, end = 0;
         bool loop = false;
         std::shared_ptr<const io::Peaks> peaks;
+        const std::vector<Marker>* markers = nullptr;
         if (step != nullptr && step->sound) {
             const Sound& s = *step->sound;
             peaks = session_.peaks(s.file);
+            for (const auto& f : session_.controller().show().files)
+                if (f.id == s.file) markers = &f.markers;
             start = secondsToFrames(s.startSeconds, io::kEngineSampleRate);
             end = session_.sources().fileLengthFrames(s.file);
             if (s.endSeconds) end = std::min(end, secondsToFrames(*s.endSeconds, io::kEngineSampleRate));
@@ -287,6 +320,7 @@ public:
         }
         bar_.setRange(start, end);
         bar_.setPeaks(std::move(peaks));
+        bar_.setMarkers(markers != nullptr ? *markers : std::vector<Marker>{});
         bar_.setPosition(v.positionFrame);
         elapsed_.setText(formatMinutesSeconds(v.positionFrame - start), juce::dontSendNotification);
         if (v.pending) {

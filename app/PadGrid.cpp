@@ -195,12 +195,12 @@ void PadGrid::paintCells(juce::Graphics& g) {
         g.setColour(assigned ? juce::Colours::white : juce::Colours::grey);
         g.setFont(juce::FontOptions(16.0f, juce::Font::bold));
         const auto label = labelOf(i);
-        g.drawFittedText(label.isNotEmpty() ? label : tr("(empty)"), inner.removeFromTop(inner.getHeight() * 2 / 3),
-                         juce::Justification::centred, 2, 0.7f);
+        const auto nameArea = labelArea(inner, status.isNotEmpty());
+        g.drawFittedText(label.isNotEmpty() ? label : tr("(empty)"), nameArea, juce::Justification::centred, 2, 0.7f);
         if (status.isNotEmpty()) {
             g.setColour(statusColour);
             g.setFont(juce::FontOptions(14.0f));
-            g.drawFittedText(status, inner, juce::Justification::centred, 1, 0.7f);
+            g.drawFittedText(status, inner.withTrimmedTop(nameArea.getHeight()), juce::Justification::centred, 1, 0.7f);
         }
     }
 }

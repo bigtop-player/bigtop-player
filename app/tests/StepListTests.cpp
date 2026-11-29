@@ -664,6 +664,28 @@ TEST_CASE("A failed import is retried from its kept original, from the row's Ret
     CHECK(app.session().sources().fileUsable(2));
 }
 
+TEST_CASE("Retry keeps the file's markers") {
+    ManualClock clock;
+    Show show = threeSoundSteps();
+    show.files[1].sourcePath = "sources/b.flac";
+    show.files[1].markers = {{1.5, "Drop"}};
+    TestApp app(show);
+    app.waitHeads();
+    const auto dir = app.session().showDir();
+    const auto original = dir.getChildFile("sources/b.flac");
+    REQUIRE(original.getParentDirectory().createDirectory().wasOk());
+    REQUIRE(dir.getChildFile("audio/sound1.flac").copyFileTo(original));
+    REQUIRE(dir.getChildFile("audio/sound2.flac").deleteFile());
+    runFileCheck(app, clock);
+    runFileCheck(app, clock);
+    REQUIRE(app.session().retryImport(2));
+    app.waitUntil([&] { return !app.session().importing(2); });
+    REQUIRE(app.session().importError(2).isEmpty());
+    const auto& files = app.session().controller().show().files;
+    REQUIRE(files.size() == 3);
+    CHECK(files[1].markers == std::vector<Marker>{{1.5, "Drop"}});
+}
+
 // A non-empty folder where the old file was cannot be deleted: it stands in for a locked or failing disk.
 TEST_CASE("Retry whose old file cannot be deleted reports it as the import error") {
     ManualClock clock;

@@ -98,3 +98,36 @@ TEST_CASE("Snapshot carries every field of every voice") {
     CHECK(s.voices[1].gain == 0.25f); CHECK(s.voices[1].trim == 1.0f);
     CHECK(s.voices[31].key == 129); CHECK(s.voices[31].positionFrame == 64);
 }
+
+// Loop seams. 100-frame loop, 20-frame seam; the first pass starts at the file's start (no declick).
+TEST_CASE("Fade out and in at the loop point dips to silence at every seam") {
+    Engine e(1000); ConstSource src(1000);
+    auto c = startCmd(1, src); c.start.endFrame = 100; c.start.loop = true;
+    c.start.loopSeam = LoopSeam::FadeOutIn; c.start.seamFrames = 20; e.post(c);
+    auto out = render(e, 250);
+    CHECK(out[0] == 1.0f);                          // the first pass has its own (here: no) fade-in
+    CHECK(out[79] == 1.0f);                         // full level until the seam
+    CHECK(out[90] < 0.8f); CHECK(out[99] < 0.1f);   // fading out before the end point
+    CHECK(out[100] < 0.1f);                         // and in again after the start point
+    CHECK(out[110] > 0.6f); CHECK(out[121] == 1.0f);
+    CHECK(out[199] < 0.1f);                         // every pass
+}
+TEST_CASE("Crossfade at the loop point mixes the end into the start, with no jump") {
+    Engine e(1000); RampSource src(1000);
+    auto c = startCmd(1, src); c.start.endFrame = 100; c.start.loop = true;
+    c.start.loopSeam = LoopSeam::Crossfade; c.start.seamFrames = 20; e.post(c);
+    auto out = render(e, 200);
+    CHECK(out[79] == 79.0f);                                     // before the seam: the pass alone
+    CHECK(out[80] == Approx(80.0f).margin(0.5f));                // the seam starts at full end, silent start
+    CHECK(out[90] == Approx(0.70711f * 90.0f + 0.70711f * 10.0f).margin(0.5f));  // equal power halfway
+    CHECK(out[100] == 20.0f);                                    // the next pass goes on after its faded-in start
+    CHECK(out[159] == 79.0f);
+}
+TEST_CASE("A seam longer than half the loop is shortened to half of it") {
+    Engine e(1000); ConstSource src(1000);
+    auto c = startCmd(1, src); c.start.endFrame = 100; c.start.loop = true;
+    c.start.loopSeam = LoopSeam::FadeOutIn; c.start.seamFrames = 500; e.post(c);
+    auto out = render(e, 120);
+    CHECK(out[49] == 1.0f);   // the seam begins at 50, not before the pass even started
+    CHECK(out[99] < 0.1f);
+}

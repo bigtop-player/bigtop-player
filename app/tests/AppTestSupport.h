@@ -17,6 +17,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "MainComponent.h"
+#include "WaveformEditor.h"
 #include "bigtop/Show.h"
 #include "bigtop/io/AppSettings.h"
 
@@ -36,6 +37,12 @@ struct AppTestAccess {
     static PadGrid& pads(MainComponent& m) { return m.pads_; }
     /// @brief The step editor. @param m The main component. @return Its child.
     static StepEditor& editor(MainComponent& m) { return m.editor_; }
+    /// @brief The step editor's waveform. @param e The open editor. @return Its child.
+    static WaveformEditor& waveform(StepEditor& e) { return *e.wave_; }
+    /// @brief Renames a marker of the editor's file, as its label box does. @param e The editor. @param i The marker. @param label The label.
+    static void renameMarker(StepEditor& e, size_t i, const juce::String& label) { e.renameMarker(i, label); }
+    /// @brief Deletes a marker of the editor's file, as its Delete button does. @param e The editor. @param i The marker.
+    static void deleteMarker(StepEditor& e, size_t i) { e.deleteMarker(i); }
     /// @brief The show settings panel. @param m The main component. @return Its child.
     static ShowSettingsPanel& settingsPanel(MainComponent& m) { return m.settingsPanel_; }
     /// @brief The GO button (for requireHittable()). @param m The main component. @return Its child.
@@ -141,6 +148,12 @@ struct AppTestAccess {
     static void holdTimer(ModeBar& b) { b.timerCallback(); }
     /// @brief Opens the step editor, as a row's Edit button does. @param m The main component. @param id The step.
     static void openEditor(MainComponent& m, StepId id) { m.openEditor(id); }
+    /// @brief The step the editor shows. @param e The editor. @return Its step id.
+    static StepId editorStep(StepEditor& e) { return e.id_; }
+    /// @brief The side panel's drag border. @param m The main component. @return Its child.
+    static juce::Component& sideBorder(MainComponent& m) { return m.sideBorder_; }
+    /// @brief Resets the side panel's width, as a double-click on the border does. @param m The main component.
+    static void resetSide(MainComponent& m) { m.resetSideWidth(); }
     /// @brief The number field right of a label in the step editor.
     /// @param e The open editor. @param label The label's exact text (e.g. "Fade in").
     /// @return The field; fails the test (REQUIRE) when there is no such label or no field after it.
@@ -175,6 +188,8 @@ struct AppTestAccess {
     static NumberField& padTrim(PadEditor& e) { return e.trim_; }
     /// @brief The pad editor's start field. @param e The pad editor. @return Its start field.
     static NumberField& padStart(PadEditor& e) { return e.start_; }
+    /// @brief The pad editor's waveform. @param e The pad editor. @return Its child.
+    static WaveformEditor& padWaveform(PadEditor& e) { return e.wave_; }
     /// @brief The pad a step drag is over (-1 = none). @param g The pad grid. @return Its highlighted pad.
     static int padDropHighlight(const PadGrid& g) { return g.dropHighlight_; }
     /// @brief The pad editor's end field. @param e The pad editor. @return Its end field.
@@ -232,7 +247,8 @@ public:
     /// @param show The show to open (see writeShow()).
     /// @param width Main component width in px.
     /// @param height Main component height in px.
-    explicit TestApp(const Show& show, int width = 1366, int height = 768);
+    /// @param soundSeconds Length of each generated sound file (writeShow()).
+    explicit TestApp(const Show& show, int width = 1366, int height = 768, double soundSeconds = 8.0);
 
     /// @brief Destroys the main component before the rest.
     ~TestApp();
@@ -245,6 +261,10 @@ public:
 
     /// @brief The session behind it. @return It.
     ShowSession& session();
+
+    /// @brief The app settings this app reads and writes (a file in its temp folder).
+    /// @return The settings.
+    io::AppSettings& settings() { return *settings_; }
 
     /// @brief Runs the 30 Hz UI tick @p n times (the clock does not move; tests advance their ManualClock).
     /// @param n Number of ticks.

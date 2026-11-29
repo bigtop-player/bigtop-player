@@ -26,8 +26,16 @@ juce::String tr(const char* utf8);
 ///         again, so a name holding "%2" (a file name with "%20") stays as it is.
 juce::String fill(const juce::String& text, std::initializer_list<juce::String> values);
 
-/// @brief Makes the built-in English file the current translation.
-/// @note Message thread, once at start before any window exists. A text the file lacks shows as written in the code.
-void loadLanguage();
+/// @brief Which language the app starts in.
+/// @param saved The language picked in Settings ("" when never picked).
+/// @param systemLanguage The system's language, e.g. "de-DE" (SystemStats::getUserLanguage()).
+/// @return "de" or "en": a saved pick wins; else German for a German system; else English.
+juce::String chooseLanguage(const juce::String& saved, const juce::String& systemLanguage);
+
+/// @brief Makes a built-in language file the current translation, for the app and for core/io's msg().
+/// @param code "de" or "en"; anything else loads English.
+/// @note Message thread, once at start before any window exists (tests switch it). A text the file
+///       lacks shows as written in the code.
+void loadLanguage(const juce::String& code);
 
 }  // namespace bigtop::app

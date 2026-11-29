@@ -7,6 +7,7 @@
 ///        imported gapless (encoder delay and padding removed).
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <string>
@@ -29,6 +30,11 @@ inline constexpr int kImportVersion = 2;
 /// @return True for .wav, .aif, .aiff, .flac, .mp3 and .ogg, and for the formats
 ///         only ffmpeg reads (.m4a, .aac, .mp4, .opus, .wma), in any letter case.
 bool isImportable(const juce::File& file);
+
+/// @brief Whether a path set by the user can be ffmpeg: absolute and an existing file.
+/// @param path The path from Settings.
+/// @return False for a relative path, a folder or a missing file.
+bool isFfmpegFile(const juce::String& path);
 
 /// @brief Finds an installed ffmpeg.
 /// @param pathEnv A PATH-style list of folders (";" between them on Windows, ":" elsewhere).
@@ -59,6 +65,19 @@ std::string hashFile(const juce::File& file);
 ///       show folder copied to a case-insensitive file system still works.
 /// @note Blocking (checks the disk); call from any thread except the audio thread.
 juce::File chooseAudioTarget(const juce::File& audioDir, const juce::String& stem, const Show& show);
+
+/// @brief How convertToShowAudio() finds ffmpeg and when it gives up.
+struct ImportOptions {
+    /// @brief The ffmpeg to use; empty searches PATH (findFfmpeg()). A set path that is no
+    ///        file fails an import that needs ffmpeg with "ffmpeg not found at <path>".
+    juce::String ffmpegPath;
+    /// @brief Checked at least every 100 ms while ffmpeg runs and once per decoded chunk;
+    ///        when it becomes true the import stops, ffmpeg is killed and nothing is left.
+    const std::atomic<bool>* cancel = nullptr;
+    /// @brief Without ffmpegPath: the PATH-style folder list to find ffmpeg in, instead of
+    ///        ffmpegSearchPath(). Tests pass their own so the machine's ffmpeg does not matter.
+    std::optional<juce::String> ffmpegFolders{};  // explicit {} lets brace initializers omit it without a GCC/Clang warning
+};
 
 /// @brief Outcome of convertToShowAudio().
 struct ImportResult {
@@ -95,17 +114,16 @@ struct ImportResult {
 ///       rename, since JUCE cannot report errors when the file is closed.
 /// @note A file JUCE cannot read (the formats only ffmpeg reads, see isImportable(), or a
 ///       file whose name hides its format, like Opus named .ogg) is first decoded by the
-///       ffmpeg found in ffmpegFolders (findFfmpeg()) into a temporary
+///       ffmpeg set in options.ffmpegPath, or else found in ffmpegSearchPath() (findFfmpeg()), into a temporary
 ///       32-bit float WAV next to target (deleted again on every path), with a timeout of
 ///       2 minutes. Without ffmpeg an ffmpeg-only format fails with "Cannot read <name>:
 ///       install ffmpeg to import this format".
 ///       ffmpeg is not shipped with the app; the user installs it.
 /// @param progress Optional: called on the converting thread with 0..1 as the
 ///        output grows, at most every 100 ms, and once with 1 on success.
-/// @param ffmpegFolders Optional: the PATH-style folder list to find ffmpeg in, instead of
-///        the default ffmpegSearchPath(). Tests pass their own so the machine's ffmpeg does not matter.
+/// @param options Optional: which ffmpeg to use, where to look for it, and a cancel flag; a
+///        cancelled import returns ok false with "cancelled" and leaves nothing at target.
 ImportResult convertToShowAudio(const juce::File& source, const juce::File& target,
-                                const std::function<void(float)>& progress = {},
-                                const std::optional<juce::String>& ffmpegFolders = std::nullopt);
+                                const std::function<void(float)>& progress = {}, const ImportOptions& options = {});
 
 }  // namespace bigtop::io

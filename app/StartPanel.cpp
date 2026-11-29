@@ -52,6 +52,20 @@ StartPanel::StartPanel(ShowSession& session, std::function<void()> onOpened)
                                   if (fc.getResult() != juce::File()) exportTo(fc.getResult());  // empty = cancelled
                               });
     };
+    // The markers of every step with a timecode start, as timecode cuelists for Onyx's "Import CSV".
+    exportMarkers_.onClick = [this] {
+        if (!session_.isOpen() || !session_.allowed(Action::SwitchShow)) return;
+        chooser_ = std::make_unique<juce::FileChooser>(
+            tr("Save the marker list for Onyx"),
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(session_.status().showName + " markers.csv"), "*.csv");
+        chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                                  juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this](const juce::FileChooser& fc) {
+                                  if (fc.getResult() == juce::File()) return;
+                                  const auto text = session_.exportMarkers(fc.getResult());
+                                  note(text, !text.startsWith(tr("Exported: ")));
+                              });
+    };
     import_.onClick = [this] {
         if (session_.isOpen() && !session_.allowed(Action::SwitchShow)) return;
         chooser_ = std::make_unique<juce::FileChooser>(
@@ -75,11 +89,13 @@ StartPanel::StartPanel(ShowSession& session, std::function<void()> onOpened)
     addChildComponent(restore_);
     addChildComponent(back_);
     addChildComponent(export_);
+    addChildComponent(exportMarkers_);
 }
 
 void StartPanel::visibilityChanged() {
     back_.setVisible(session_.isOpen());
     export_.setVisible(session_.isOpen());  // it exports the open show
+    exportMarkers_.setVisible(session_.isOpen());
     if (session_.isOpen()) back_.setButtonText(tr("Back to %1").replace("%1", session_.status().showName));
     resized();
 }
@@ -117,7 +133,7 @@ void StartPanel::note(const juce::String& text, bool isError) {
 
 void StartPanel::setBusy(bool busy) {
     // One archive job at a time, and nothing else may open or switch a show under it.
-    for (auto* b : {&new_, &open_, &export_, &import_, &restore_, &back_}) b->setEnabled(!busy);
+    for (auto* b : {&new_, &open_, &export_, &import_, &restore_, &back_, &exportMarkers_}) b->setEnabled(!busy);
 }
 
 void StartPanel::exportTo(const juce::File& folder) {
@@ -206,6 +222,10 @@ void StartPanel::resized() {
     }
     import_.setBounds(row);
     column.removeFromTop(16);
+    if (exportMarkers_.isVisible()) {
+        exportMarkers_.setBounds(centred(column.removeFromTop(kButtonHeight)));
+        column.removeFromTop(16);
+    }
     restore_.setBounds(centred(column.removeFromTop(kButtonHeight)));
     column.removeFromTop(16);
     error_.setBounds(column.removeFromTop(96));

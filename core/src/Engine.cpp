@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <cstring>
 
 namespace bigtop {
@@ -65,6 +66,7 @@ void Engine::drainCommands() noexcept {
         else if (const auto* tr = std::get_if<TrimCommand>(&command)) trim(tr->key, tr->gain);
         else if (const auto* pa = std::get_if<PauseCommand>(&command)) pause(pa->paused);
         else if (const auto* kt = std::get_if<KeepTrimCommand>(&command)) keepTrim(kt->key);
+        else if (const auto* lc = std::get_if<LoopCommand>(&command)) setLoop(*lc);
     }
 }
 
@@ -236,6 +238,25 @@ void Engine::trim(VoiceKey key, float gain) noexcept {
     }
 }
 
+void Engine::setLoop(const LoopCommand& c) noexcept {
+    if (c.key == 0) return;  // would match retired voices
+    for (Voice& v : voices_) {
+        if (!v.source || v.key != c.key) continue;
+        v.loop = c.loop;
+        // Not looping any more: an end point before the file's end ramps out again, as at a start.
+        v.declickEnd = !c.loop && v.endFrame < v.source->lengthFrames();
+        v.endRampStarted = v.declickEnd && v.endRampStarted;
+        const bool seam = c.loop && c.seam != LoopSeam::Cut;
+        v.seam = seam ? c.seam : LoopSeam::Cut;
+        v.seamFrames = seam ? std::clamp<int64_t>(c.seamFrames, 0, (v.endFrame - v.startFrame) / 2) : 0;
+        // A dip already under way comes back up, so a change never leaves the sound silent.
+        if (v.seamDown || v.seamGain.target() < 1.0f) {
+            v.seamGain.fadeTo(1.0f, declickFrames());
+            v.seamDown = false;
+        }
+    }
+}
+
 void Engine::keepTrim(VoiceKey key) noexcept {
     if (key == 0) return;  // would match retired voices
     for (Voice& v : voices_) {
@@ -362,6 +383,11 @@ void Engine::startVoice(const StartSpec& spec, int64_t restartFrames) noexcept {
     }
     // Likewise an end point before the file's end: ramp out over the declick just before it.
     v.declickEnd = !spec.loop && endFrame < spec.source->lengthFrames();
+    // A seam never longer than half the loop, so a pass always has its own middle.
+    if (spec.loop && spec.loopSeam != LoopSeam::Cut) {
+        v.seam = spec.loopSeam;
+        v.seamFrames = std::clamp<int64_t>(spec.seamFrames, 0, (endFrame - startFrame) / 2);
+    }
 }
 
 void Engine::renderVoice(Voice& v, float* left, float* right, const float* pauseGain, int frames) noexcept {
@@ -381,6 +407,7 @@ void Engine::renderVoice(Voice& v, float* left, float* right, const float* pause
         if (v.delay == 0 && v.drivesTimecode) timecodeVoice_ = &v;
     }
     float srcL[kMaxPassFrames];
+    float headL[kMaxPassFrames], headR[kMaxPassFrames];  // Crossfade: the next pass's start, read alongside
     float srcR[kMaxPassFrames];
     while (i < frames) {
         // Read up to the end point (or the end of this pass, if sooner).
@@ -395,21 +422,56 @@ void Engine::renderVoice(Voice& v, float* left, float* right, const float* pause
                 upTo = rampAt;
             }
         }
+        // A loop seam: stop at its first frame; there FadeOutIn starts down, Crossfade starts mixing.
+        const int64_t seamAt = v.endFrame - v.seamFrames;
+        if (v.seamFrames > 0) {
+            if (v.position < seamAt) {
+                upTo = std::min(upTo, seamAt);
+            } else if (v.seam == LoopSeam::FadeOutIn && !v.seamDown) {
+                v.seamGain.fadeTo(0.0f, std::max<int64_t>(v.endFrame - v.position, 1));
+                v.seamDown = true;
+            }
+        }
         const int n = static_cast<int>(std::min<int64_t>(frames - i, upTo - v.position));
         v.source->read(v.position, srcL, srcR, n);
+        // The next pass's start comes from the head in RAM (the seam is at most 4 s, the head 5 s).
+        const bool crossfade = v.seam == LoopSeam::Crossfade && v.seamFrames > 0 && v.position >= seamAt;
+        if (crossfade) v.source->readAside(v.startFrame + (v.position - seamAt), headL, headR, n);
         for (int k = 0; k < n; ++k) {
-            // Output = sample x programmed x declick x trim. Each fader steps
+            // Output = sample x programmed x declick x trim (x seam). Each fader steps
             // exactly once per frame so fade lengths stay sample-exact.
             // Pads ignore the pause gain.
-            const float g = v.programmed.next() * v.declick.next() * v.trim.next() * (v.pad ? 1.0f : pauseGain[i + k]);
-            left[i + k] += srcL[k] * g;
-            right[i + k] += srcR[k] * g;
+            const float g = v.programmed.next() * v.declick.next() * v.trim.next() * v.seamGain.next() *
+                            (v.pad ? 1.0f : pauseGain[i + k]);
+            float l = srcL[k], r = srcR[k];
+            if (crossfade) {
+                // Equal power, like every fade: the old pass by cos, the new one by sin.
+                const double t = static_cast<double>(v.position + k - seamAt) / static_cast<double>(v.seamFrames);
+                const auto out = static_cast<float>(std::cos(t * std::numbers::pi / 2.0));
+                const auto in = static_cast<float>(std::sin(t * std::numbers::pi / 2.0));
+                l = l * out + headL[k] * in;
+                r = r * out + headR[k] * in;
+            }
+            left[i + k] += l * g;
+            right[i + k] += r * g;
         }
         v.position += n;
         i += n;
         if (v.position >= v.endFrame) {
             // Looping wraps within the same pass, so there is no gap at the seam.
-            if (v.loop) { v.position = v.startFrame; continue; }
+            if (v.loop) {
+                if (v.seam == LoopSeam::Crossfade && v.seamFrames > 0) {
+                    v.position = v.startFrame + v.seamFrames;  // its start already played, faded in, in the seam
+                } else {
+                    v.position = v.startFrame;
+                    if (v.seam == LoopSeam::FadeOutIn && v.seamFrames > 0) {
+                        v.seamGain = Fader(0.0f);
+                        v.seamGain.fadeTo(1.0f, v.seamFrames);
+                        v.seamDown = false;
+                    }
+                }
+                continue;
+            }
             endVoice(v);
             return;
         }

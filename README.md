@@ -6,6 +6,7 @@ Licensed under AGPLv3.
 ## Features
 
 - Drop audio files (WAV, AIFF, FLAC, MP3, Ogg; m4a, AAC, Opus and WMA when [ffmpeg](https://ffmpeg.org) is installed) on the list: each becomes a step, converted in the background with a progress bar on its row.
+- ffmpeg is found on PATH, or set its path in Settings. Quitting during an ffmpeg import stops it at once.
 - New steps start at -6 dB (a show setting), so there is headroom to push them louder.
 - A failed import has a Retry button on its row.
 - Steps that are playing are tinted green in the list, so you see at a glance where the show is.
@@ -16,6 +17,10 @@ Licensed under AGPLv3.
 - Three modes (Edit, Rehearsal, Show) so nothing can be changed by accident during a show; what a mode does not allow is hidden, not just greyed out.
 - Live faders, per-sound Fade, Keep, seeking, and Pause for everything at once (in Show mode too, if the show allows it).
 - Each running sound shows its waveform behind the position bar (start to end, or the loop), played part in blue, so you see what is coming.
+- A looping step chooses what happens at its loop point: a cut, a fade out and in, or a crossfade of the end into the start (over its fade-in time, up to 4 s).
+- The step and pad editors show a large waveform: drag the start and end handles to set them by eye, zoom down to one second across.
+- Markers with labels on a file's waveform (song structure, cues, notes), shown in the editors and the running rows.
+- Export the markers as an Onyx timecode cuelist (CSV, one cuelist per step with a timecode start), and import markers from a Reaper or Onyx CSV.
 - A CLIP light that comes on only when the output limiter is heard (more than 1 dB), and stays lit until you tap it; a stereo level meter next to it.
 - A pad grid for effects that play whatever the steps do, each with its own level and start and end points; drag a step onto a pad to reuse its sound.
 - Art-Net timecode for the lighting desk, with a choice of network adapter.
@@ -25,9 +30,11 @@ Licensed under AGPLv3.
 - Show check (in Show settings) lists every problem in one place, or says All clear.
 - The system stays awake in Rehearsal and Show mode; closing the app in Show mode asks first.
 - Ontime: GO can start an Ontime cue, and Pause, Resume and Esc can follow; a status light shows whether Ontime answers.
+- MIDI triggers: learn a button on a controller or desk (for example the Behringer Wing over USB) for GO, Fade out, Pause or a pad. Only the exact learned message fires, with the same mode rules as the keys.
 - Deleting a step that is playing asks first; its sound plays on.
 - About (in Settings) names the version, the licence and the project page.
-- Every text on screen comes from one language file (`app/lang/en.txt`), so the app can be translated; it ships in English.
+- In German and English: the first start follows the system language, and a language picked in Settings is kept. Every text comes from a language file (`app/lang/`).
+- An event log in `%APPDATA%\Bigtop Player\logs` (opened from Settings) records what happened, without flooding the disk; a crash leaves a report there.
 
 ![Edit mode with the demo show](docs/images/edit-mode.png)
 
@@ -81,9 +88,10 @@ cmake --build build --config Release
 
 ### Configuration and options
 
-- Settings (last show, audio device) are in `%APPDATA%\Bigtop Player\settings.xml`; `--settings <file>` uses another file.
+- Settings (last show, audio device, language, ffmpeg path, MIDI triggers) are in `%APPDATA%\Bigtop Player\settings.xml`; `--settings <file>` uses another file. The event log and crash reports are in the `logs` folder next to it.
 - `--screenshots <folder>` renders the main screens (start panel, modes, editors, running sounds, pads; at 1024, 1366 and 1920 px wide) of a generated demo show to PNG files and quits, without opening a window or touching your settings; the exit code is 0 when all files were written.
 - `--docs-screenshots <folder>` renders the curated set used by this README and the wiki (laid out at 1920x1080, written at 1280x720) into `docs/images/` the same way.
+- `--language de` with either renders the screens in German.
 - A show is a plain folder you choose: `show.json`, `state.json`, `audio/` (imported FLAC files) and `backups/`.
 
 ## Moving a show to another system (export and import)

@@ -126,8 +126,8 @@ Show threeSoundSteps() {
     return show;
 }
 
-TestApp::TestApp(const Show& show, int width, int height) {
-    const auto folder = writeShow(temp_, show);
+TestApp::TestApp(const Show& show, int width, int height, double soundSeconds) {
+    const auto folder = writeShow(temp_, show, soundSeconds);
     settings_ = std::make_unique<io::AppSettings>(temp_.dir.getChildFile("settings.xml"));
     // Invented adapters from the documentation ranges (RFC 5737), as the screenshot mode uses.
     offline_.savedTime = "20:00:00";

@@ -12,6 +12,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "AppTestSupport.h"
+#include "MidiPanel.h"
 #include "DemoAudio.h"
 #include "Pointer.h"
 #include "UiClock.h"
@@ -704,4 +705,142 @@ TEST_CASE("The folder choosers start next to the last show, and the title names 
     CHECK(app.main().windowTitle() == juce::String::fromUTF8("Bigtop Player \xe2\x80\x93 Test show"));
 }
 
+
+namespace {
+io::MidiBinding wingNote(int n) { return {"Wing", 0, io::MidiBinding::Kind::Note, 1, n}; }
+}  // namespace
+
+TEST_CASE("a learned MIDI GO fires GO in Show mode, a repeat within the guard runs nothing more") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    app.session().learnMidi({io::MidiControl::Go}, wingNote(60));
+    AppTestAccess::pickMode(app.main(), ShowMode::Show);
+    REQUIRE(app.session().mode() == ShowMode::Show);
+    app.session().midiPressed(wingNote(60));
+    app.audio(10);
+    CHECK(app.session().controller().nextIndex() == 1);
+    CHECK(app.session().snapshot().numVoices == 1);
+    app.session().midiPressed(wingNote(60));  // a desk sending the same button twice in a burst
+    app.audio(10);
+    CHECK(app.session().controller().nextIndex() == 1);
+}
+
+TEST_CASE("a MIDI message nobody learned fires nothing") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    app.session().learnMidi({io::MidiControl::Go}, wingNote(60));
+    app.session().midiPressed(wingNote(61));
+    app.session().midiPressed({"Wing", 0, io::MidiBinding::Kind::Note, 2, 60});
+    app.audio(10);
+    CHECK(app.session().controller().nextIndex() == 0);
+    CHECK(app.session().snapshot().numVoices == 0);
+}
+
+TEST_CASE("learned MIDI Pause pauses like P, and a learned pad plays its pad") {
+    ManualClock clock;
+    Show show = threeSoundSteps();
+    show.pads[0].name = "Horn";
+    show.pads[0].file = 1;
+    TestApp app(show);
+    app.waitHeads();
+    app.session().learnMidi({io::MidiControl::Pause}, wingNote(62));
+    app.session().learnMidi({io::MidiControl::Pad, 0}, wingNote(63));
+    app.session().midiPressed(wingNote(63));
+    app.audio(10);
+    CHECK(app.session().snapshot().numVoices == 1);
+    app.session().midiPressed(wingNote(62));
+    CHECK(app.session().controller().paused());
+}
+
+TEST_CASE("learned MIDI bindings are kept in the app settings") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.session().learnMidi({io::MidiControl::FadeOut}, wingNote(64));
+    CHECK(app.settings().midiMap().find(wingNote(64)) == std::optional<io::MidiTarget>(io::MidiTarget{io::MidiControl::FadeOut}));
+}
+
+TEST_CASE("Show check names a learned MIDI control whose device is not connected") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    app.session().learnMidi({io::MidiControl::Go}, {"Launchpad", 0, io::MidiBinding::Kind::Note, 1, 36});
+    const auto lines = app.session().checkReport();
+    CHECK(std::find(lines.begin(), lines.end(), juce::String("MIDI: Launchpad not connected (GO)")) != lines.end());
+}
+
+
+TEST_CASE("Learn in the MIDI panel takes the next press for its control, then presses fire again") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    MidiPanel panel(app.session());
+    panel.learn({io::MidiControl::Go});
+    CHECK(panel.learning() == std::optional<io::MidiTarget>(io::MidiTarget{io::MidiControl::Go}));
+    app.session().midiPressed(wingNote(60));  // taken by Learn: nothing plays
+    app.audio(10);
+    CHECK(app.session().controller().nextIndex() == 0);
+    CHECK_FALSE(panel.learning());
+    CHECK(panel.bindingText({io::MidiControl::Go}) == "Wing: note 60 ch 1");
+    app.session().midiPressed(wingNote(60));  // now it is GO
+    app.audio(10);
+    CHECK(app.session().controller().nextIndex() == 1);
+}
+
+TEST_CASE("learning a press another control has moves it, with a notice") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.session().learnMidi({io::MidiControl::Go}, wingNote(60));
+    MidiPanel panel(app.session());
+    panel.learn({io::MidiControl::FadeOut});
+    app.session().midiPressed(wingNote(60));
+    CHECK(panel.bindingText({io::MidiControl::Go}).isEmpty());
+    CHECK(panel.bindingText({io::MidiControl::FadeOut}) == "Wing: note 60 ch 1");
+    CHECK(app.session().status().message == "Moved from GO");
+}
+
+TEST_CASE("closing the MIDI panel while it learns stops learning") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    {
+        MidiPanel panel(app.session());
+        panel.learn({io::MidiControl::Go});
+    }
+    app.session().midiPressed(wingNote(60));  // no learner left, nothing learned: nothing happens
+    CHECK(app.session().midiMap().entries().empty());
+}
+
+TEST_CASE("Clear in the MIDI panel removes a control's press") {
+    ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.session().learnMidi({io::MidiControl::Pad, 0}, wingNote(63));
+    MidiPanel panel(app.session());
+    panel.clear({io::MidiControl::Pad, 0});
+    CHECK(app.session().midiMap().entries().empty());
+    CHECK(panel.bindingText({io::MidiControl::Pad, 0}).isEmpty());
+}
+
+
+TEST_CASE("the same MIDI Pause or pad press twice in a burst acts once") {
+    ManualClock clock;
+    Show show = threeSoundSteps();
+    show.pads[0].name = "Horn";
+    show.pads[0].file = 1;
+    TestApp app(show);
+    app.waitHeads();
+    app.session().learnMidi({io::MidiControl::Pause}, wingNote(62));
+    app.session().learnMidi({io::MidiControl::Pad, 0}, wingNote(63));
+    app.session().midiPressed(wingNote(63));
+    app.session().midiPressed(wingNote(63));  // a scene recall sending it twice must not stop the pad again
+    app.audio(10);
+    CHECK(app.session().snapshot().numVoices == 1);
+    app.session().midiPressed(wingNote(62));
+    app.session().midiPressed(wingNote(62));
+    CHECK(app.session().controller().paused());
+    clock.advance(ShowSession::kMidiRepeatMs + 1);  // a real second press later toggles again
+    app.session().midiPressed(wingNote(62));
+    CHECK_FALSE(app.session().controller().paused());
+}
 }  // namespace bigtop::app

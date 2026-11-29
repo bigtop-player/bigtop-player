@@ -1,5 +1,6 @@
 // Importer.cpp: WAV/FLAC/MP3 -> 48 kHz stereo 24-bit FLAC, SHA-256, target names.
 #include "bigtop/io/Importer.h"
+#include "bigtop/Text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -84,26 +85,37 @@ namespace {
 // Formats JUCE cannot read; they import only through an installed ffmpeg.
 const char* const kFfmpegOnly = "m4a;aac;mp4;opus;wma";
 constexpr int kFfmpegTimeoutMs = 120000;
+constexpr const char* kCancelled = "cancelled";
 
 // Decodes the first audio stream of source into a float WAV; on failure wav is gone.
-ImportResult decodeWithFfmpeg(const juce::File& ffmpeg, const juce::File& source, const juce::File& wav) {
+ImportResult decodeWithFfmpeg(const juce::File& ffmpeg, const juce::File& source, const juce::File& wav,
+                              const std::atomic<bool>* cancel) {
     const auto name = source.getFileName().toStdString();
     juce::ChildProcess p;
     // stderr is read only once ffmpeg ends: -v fatal keeps it to a line or two even for a file
     // with many damaged frames, so the pipe never fills and stalls ffmpeg until the timeout.
     const juce::StringArray args{ffmpeg.getFullPathName(), "-nostdin", "-v", "fatal", "-y", "-i", source.getFullPathName(),
                                  "-vn", "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "wav", wav.getFullPathName()};
-    if (!p.start(args, juce::ChildProcess::wantStdErr)) return {false, "Cannot start " + ffmpeg.getFullPathName().toStdString()};
-    if (!p.waitForProcessToFinish(kFfmpegTimeoutMs)) {
+    if (!p.start(args, juce::ChildProcess::wantStdErr)) return {false, msg("Cannot start %1", {ffmpeg.getFullPathName().toStdString()})};
+    // Short waits, so quitting the app (cancel) stops ffmpeg at once instead of after the timeout.
+    const auto started = juce::Time::getMillisecondCounter();
+    bool finished = false, cancelled = false;
+    for (;;) {
+        finished = p.waitForProcessToFinish(100);
+        if (finished) break;
+        if (cancel != nullptr && cancel->load()) { cancelled = true; break; }
+        if (juce::Time::getMillisecondCounter() - started >= static_cast<juce::uint32>(kFfmpegTimeoutMs)) break;
+    }
+    if (!finished) {
         p.kill();
         p.waitForProcessToFinish(5000);  // Windows lets go of the half-written WAV only once ffmpeg is gone
         wav.deleteFile();
-        return {false, "ffmpeg took longer than 2 minutes for " + name};
+        return {false, cancelled ? std::string(kCancelled) : msg("ffmpeg took longer than 2 minutes for %1", {name})};
     }
     const auto err = p.readAllProcessOutput().trim().upToFirstOccurrenceOf("\n", false, false).trim();
     if (p.getExitCode() != 0 || !wav.existsAsFile()) {
         wav.deleteFile();
-        return {false, "ffmpeg cannot read " + name + (err.isNotEmpty() ? ": " + err.toStdString() : std::string())};
+        return {false, err.isNotEmpty() ? msg("ffmpeg cannot read %1: %2", {name, err.toStdString()}) : msg("ffmpeg cannot read %1", {name})};
     }
     return {true, {}};
 }
@@ -111,6 +123,10 @@ ImportResult decodeWithFfmpeg(const juce::File& ffmpeg, const juce::File& source
 
 bool isImportable(const juce::File& file) {
     return file.hasFileExtension("wav;aif;aiff;flac;mp3;ogg") || file.hasFileExtension(kFfmpegOnly);
+}
+
+bool isFfmpegFile(const juce::String& path) {
+    return juce::File::isAbsolutePath(path) && juce::File(path).existsAsFile();  // juce::File asserts on a relative path
 }
 
 juce::File findFfmpeg(const juce::String& pathEnv) {
@@ -163,7 +179,7 @@ juce::File chooseAudioTarget(const juce::File& audioDir, const juce::String& ste
 // viaFfmpeg: may hand a file JUCE cannot read to ffmpeg (false for ffmpeg's own WAV, so it never loops).
 // searchPath: the folders to find ffmpeg in.
 static ImportResult convertImpl(const juce::File& source, const juce::File& target, const std::function<void(float)>& progress,
-                                bool viaFfmpeg, const juce::String& searchPath) {
+                                bool viaFfmpeg, const ImportOptions& options) {
     const auto tmp = target.withFileExtension(".flac.tmp");
     std::unique_ptr<juce::OutputStream> out;
     std::unique_ptr<juce::AudioFormatWriter> writer;
@@ -177,7 +193,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     };
 
     // moveFileTo would silently replace it; chooseAudioTarget never picks one.
-    if (target.exists()) return ImportResult{false, "The target already exists: " + target.getFullPathName().toStdString()};
+    if (target.exists()) return ImportResult{false, msg("The target already exists: %1", {target.getFullPathName().toStdString()})};
 
     juce::AudioFormatManager formats;  // the only formats the owner may drop
     formats.registerFormat(new juce::WavAudioFormat, true);
@@ -188,15 +204,20 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
     // Also a file whose name lies about its format (Opus named .ogg, AAC named .mp3), if ffmpeg is there.
     if (reader == nullptr && viaFfmpeg && source.existsAsFile()) {
-        const auto ffmpeg = findFfmpeg(searchPath);
+        // A path set in Settings is meant: never fall back to PATH, say what is wrong with it.
+        if (options.ffmpegPath.isNotEmpty() && !isFfmpegFile(options.ffmpegPath))
+            return fail(msg("ffmpeg not found at %1", {options.ffmpegPath.toStdString()}));
+        const auto ffmpeg = options.ffmpegPath.isNotEmpty()
+                                ? juce::File(options.ffmpegPath)
+                                : findFfmpeg(options.ffmpegFolders ? *options.ffmpegFolders : ffmpegSearchPath());
         if (ffmpeg == juce::File() && source.hasFileExtension(kFfmpegOnly))
-            return fail("Cannot read " + source.getFileName().toStdString() + ": install ffmpeg to import this format");
+            return fail(msg("Cannot read %1: install ffmpeg to import this format", {source.getFileName().toStdString()}));
         if (ffmpeg != juce::File()) {
             // Ends in .wav: JUCE picks a reader by extension.
             const auto wav = target.withFileExtension(".ffmpeg.tmp.wav");
-            auto r = decodeWithFfmpeg(ffmpeg, source, wav);
+            auto r = decodeWithFfmpeg(ffmpeg, source, wav, options.cancel);
             if (r.ok) {
-                r = convertImpl(wav, target, progress, false, searchPath);
+                r = convertImpl(wav, target, progress, false, options);
                 // The user dropped the source, not ffmpeg's WAV: name that one.
                 r.error = juce::String(r.error).replace(wav.getFileName(), source.getFileName()).toStdString();
             }
@@ -205,7 +226,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
         }
     }
     if (reader == nullptr)
-        return fail("Not a readable WAV, AIFF, FLAC, MP3 or Ogg file: " + source.getFileName().toStdString());
+        return fail(msg("Not a readable WAV, AIFF, FLAC, MP3 or Ogg file: %1", {source.getFileName().toStdString()}));
     const double rate = reader->sampleRate;
     // Shrinks when an MP3 ends before JUCE's length estimate (see readMp3 below).
     juce::int64 inLen = reader->lengthInSamples;
@@ -223,16 +244,16 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     }
     const juce::int64 estimatedLen = inLen;
     if (inLen <= 0 || reader->numChannels == 0 || !(rate >= kMinRate && rate <= kMaxRate))
-        return fail("The file contains no usable audio: " + source.getFileName().toStdString());
+        return fail(msg("The file contains no usable audio: %1", {source.getFileName().toStdString()}));
 
     auto stream = std::make_unique<juce::FileOutputStream>(tmp);
-    if (stream->failedToOpen()) return fail("Cannot write " + tmp.getFullPathName().toStdString());
+    if (stream->failedToOpen()) return fail(msg("Cannot write %1", {tmp.getFullPathName().toStdString()}));
     stream->setPosition(0);
     stream->truncate();  // a leftover tmp of a crashed import must not leak into this one
     out = std::move(stream);
     writer = juce::FlacAudioFormat().createWriterFor(
         out, juce::AudioFormatWriterOptions{}.withSampleRate(kShowRate).withNumChannels(kShowChannels).withBitsPerSample(kShowBits));
-    if (writer == nullptr) return fail("Cannot create the FLAC encoder");
+    if (writer == nullptr) return fail(msg("Cannot create the FLAC encoder"));
 
     const bool resample = rate != kShowRate;
     const int chunk = static_cast<int>(rate);  // 1 s of input
@@ -272,6 +293,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
 
     juce::uint32 lastReportMs = juce::Time::getMillisecondCounter();
     while (written < outLen()) {
+        if (options.cancel != nullptr && options.cancel->load()) return fail(kCancelled);
         int n = static_cast<int>(std::min<juce::int64>(chunk, inLen - readPos));
         if (n > 0) {
             if (isMp3) {
@@ -281,19 +303,19 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
                     const bool junk = inLen == 0
                         || (static_cast<double>(inLen) < kMp3MinFractionOfEstimate * static_cast<double>(estimatedLen)
                             && static_cast<double>(inLen) < kMp3MinSecondsIfEarly * rate);
-                    if (junk) return fail("Nothing in the file decodes as audio: " + source.getFileName().toStdString());
+                    if (junk) return fail(msg("Nothing in the file decodes as audio: %1", {source.getFileName().toStdString()}));
                 }
                 n = got;
             } else if (!reader->read(in.getArrayOfWritePointers(), inCh, readPos, n)) {
                 // A WAV read error means a damaged file; importing the zeros
                 // JUCE fills in would silently replace music with silence.
-                return fail("The file is damaged or cut short: " + source.getFileName().toStdString());
+                return fail(msg("The file is damaged or cut short: %1", {source.getFileName().toStdString()}));
             }
             readPos += n;
             if (written >= outLen()) break;  // an MP3 that ended exactly where the last chunk did
         }
         if (n == 0 && (!resample || ++flushChunks > 10)) {
-            return fail("Internal error: resampler did not produce the expected length");
+            return fail(msg("Internal error: resampler did not produce the expected length"));
         }
 
         int produced = n;
@@ -314,7 +336,7 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
 
         const int toWrite = static_cast<int>(std::min<juce::int64>(produced, outLen() - written));
         if (toWrite > 0 && !writer->writeFromAudioSampleBuffer(outBuf, 0, toWrite))
-            return fail("Cannot write " + tmp.getFullPathName().toStdString() + " (disk full?)");
+            return fail(msg("Cannot write %1 (disk full?)", {tmp.getFullPathName().toStdString()}));
         written += toWrite;
         // At most every 100 ms: the UI only needs to see it move.
         if (progress && juce::Time::getMillisecondCounter() - lastReportMs >= 100) {
@@ -330,16 +352,16 @@ static ImportResult convertImpl(const juce::File& source, const juce::File& targ
     {
         const std::unique_ptr<juce::AudioFormatReader> check(juce::FlacAudioFormat().createReaderFor(new juce::FileInputStream(tmp), true));
         if (check == nullptr || check->lengthInSamples != written || check->sampleRate != kShowRate || check->numChannels != kShowChannels)
-            return fail("The written file did not read back correctly (disk full?): " + tmp.getFullPathName().toStdString());
+            return fail(msg("The written file did not read back correctly (disk full?): %1", {tmp.getFullPathName().toStdString()}));
     }
-    if (!tmp.moveFileTo(target)) return fail("Cannot rename to " + target.getFullPathName().toStdString());
+    if (!tmp.moveFileTo(target)) return fail(msg("Cannot rename to %1", {target.getFullPathName().toStdString()}));
     if (progress) progress(1.0f);
     return {true, {}};
 }
 
 ImportResult convertToShowAudio(const juce::File& source, const juce::File& target, const std::function<void(float)>& progress,
-                                const std::optional<juce::String>& ffmpegFolders) {
-    return convertImpl(source, target, progress, true, ffmpegFolders ? *ffmpegFolders : ffmpegSearchPath());
+                                const ImportOptions& options) {
+    return convertImpl(source, target, progress, true, options);
 }
 
 }  // namespace bigtop::io

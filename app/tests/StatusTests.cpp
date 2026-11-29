@@ -5,6 +5,11 @@
 #include <cmath>
 
 #include "AppTestSupport.h"
+#include "FfmpegRow.h"
+#include "LanguageRow.h"
+#include "MidiPanel.h"
+#include "SettingsTabs.h"
+#include "bigtop/io/EventLog.h"
 #include "UiClock.h"
 
 namespace bigtop::app {
@@ -151,6 +156,37 @@ TEST_CASE("An alert shows over the step list and leaves after 8 s") {
     CHECK_FALSE(banner.isVisible());
 }
 
+TEST_CASE("alerts and notices are written to the event log") {
+    ManualClock clock;
+    const juce::TemporaryFile tmp;
+    io::EventLog log(tmp.getFile(), [] { return juce::Time(2026, 11, 29, 20, 0, 0, 0, true); });
+    io::setEventLog(&log);
+    {
+        TestApp app(threeSoundSteps());
+        app.session().alert(AlertKind::MissingFile, "Step 2 'Song B': file missing");
+        app.session().flash("Paused â press Resume");
+    }
+    io::setEventLog(nullptr);
+    const auto text = tmp.getFile().getChildFile("bigtop-2026-12-29.log").loadFileAsString();
+    CHECK(text.contains("Alert: Step 2 'Song B': file missing"));
+    CHECK(text.contains("Notice: Paused"));
+    tmp.getFile().deleteRecursively();
+}
+
+TEST_CASE("Show check says when the event log cannot be written") {
+    const ManualClock clock;
+    const juce::TemporaryFile tmp;
+    REQUIRE(tmp.getFile().replaceWithText("a file, not a folder"));
+    io::EventLog log(tmp.getFile(), [] { return juce::Time::getCurrentTime(); });
+    log.write("anything");
+    io::setEventLog(&log);
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    const auto lines = app.session().checkReport();
+    io::setEventLog(nullptr);
+    CHECK(std::find(lines.begin(), lines.end(), juce::String("Logs cannot be written")) != lines.end());
+}
+
 TEST_CASE("A second alert replaces the text and counts the first") {
     ManualClock clock;
     TestApp app(threeSoundSteps());
@@ -198,6 +234,56 @@ TEST_CASE("Show check lists a missing file") {
     const auto lines = app.session().checkReport();
     CHECK(std::find(lines.begin(), lines.end(), juce::String("Step 3 'Song B': file missing")) != lines.end());
     CHECK(std::none_of(lines.begin(), lines.end(), [](const juce::String& l) { return l.startsWith("Step 1"); }));
+}
+
+TEST_CASE("Show check names an ffmpeg path that is no file") {
+    const ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.waitHeads();
+    const auto missing = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no-such-dir").getChildFile("ffmpeg.exe").getFullPathName();
+    app.session().setFfmpegPath(missing);
+    auto lines = app.session().checkReport();
+    CHECK(std::find(lines.begin(), lines.end(), "ffmpeg not found at " + missing) != lines.end());
+    app.session().setFfmpegPath({});  // empty: PATH, nothing to report
+    lines = app.session().checkReport();
+    CHECK(std::none_of(lines.begin(), lines.end(), [](const juce::String& l) { return l.startsWith("ffmpeg"); }));
+}
+
+TEST_CASE("the ffmpeg row in Settings stores the typed path on Return and shows the stored one") {
+    const ManualClock clock;
+    TestApp app(threeSoundSteps());
+    app.session().setFfmpegPath("C:/Old/ffmpeg.exe");
+    FfmpegRow row(app.session());
+    CHECK(row.field().getText() == "C:/Old/ffmpeg.exe");
+    row.field().setText("C:/Tools/ffmpeg/bin/ffmpeg.exe", false);
+    row.field().onReturnKey();
+    CHECK(app.session().ffmpegPath() == "C:/Tools/ffmpeg/bin/ffmpeg.exe");
+    row.field().setText("  ", false);
+    row.field().onFocusLost();
+    CHECK(app.session().ffmpegPath().isEmpty());  // blank: back to PATH
+}
+
+TEST_CASE("the language row stores the pick, and System goes back to following the system") {
+    const ManualClock clock;
+    TestApp app(threeSoundSteps());
+    LanguageRow row(app.settings());
+    CHECK(row.box().getSelectedId() == LanguageRow::kSystem);  // never picked
+    row.box().setSelectedId(LanguageRow::kGerman, juce::sendNotificationSync);
+    CHECK(app.settings().language() == "de");
+    row.box().setSelectedId(LanguageRow::kSystem, juce::sendNotificationSync);
+    CHECK(app.settings().language().isEmpty());
+    app.settings().setLanguage("en");
+    CHECK(LanguageRow(app.settings()).box().getSelectedId() == LanguageRow::kEnglish);
+}
+
+TEST_CASE("Settings has an Audio, a MIDI and a General tab; MIDI triggers have their own") {
+    const ManualClock clock;
+    TestApp app(threeSoundSteps());
+    SettingsTabs tabs(app.session(), std::make_unique<juce::Component>());  // a stand-in for the device selector
+    const auto names = tabs.getTabNames();
+    CHECK(names == juce::StringArray{"Audio", "MIDI", "General"});
+    tabs.setCurrentTabIndex(1);
+    CHECK(tabs.midiPanel() != nullptr);
 }
 
 TEST_CASE("Show check says All clear when nothing is wrong") {

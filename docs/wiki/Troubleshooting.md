@@ -13,7 +13,10 @@
 | Dropped files are missing | Files can only be dropped in Edit mode. If you leave Edit before an import has started, the files are held ("N dropped files wait for Edit mode") and lost if the app quits first; a file dropped on a pad is discarded with a notice. Do not leave Edit mode right after dropping files: wait until "importing..." has started, ideally finished. |
 | A failed import shows "missing file" after restart | Failures are remembered only until the app closes. Press Retry on the row, or drop the file again. |
 | The Ontime light is red | Ontime did not answer at the host and port in Show settings. Check that Ontime runs and the system is on its network; playback is never affected. |
-| Quitting takes a while | One conversion at a time; the app waits for the running one. |
+| Quitting takes a while | A running conversion is stopped at quit (an ffmpeg one within a second); only a WAV, FLAC or MP3 chunk being written is finished first. |
+| m4a/AAC files say "ffmpeg not found at ..." | The ffmpeg path in Settings is wrong. Correct it, or empty the field to use the ffmpeg on PATH. |
+| A MIDI button does nothing | Settings shows the learned message per control; Show check names a learned control whose device is not connected. Learn it again if the desk sends something else. Pause from MIDI works only where P does. |
+| Something odd happened during a show | Settings, General, **Open logs folder**: one log file per day, and a crash report (`bigtop-crash-*.txt` and on Windows a `.dmp`) after a crash. Send them with your report. |
 | Art-Net reaches nothing | In Show settings pick the right network adapter instead of Default. |
 | "device lost" banner | The sound card was unplugged. Plug it back in; sound resumes within seconds. |
 

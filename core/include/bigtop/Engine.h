@@ -75,6 +75,10 @@ struct StartSpec {
     ///        only when @c drivesTimecode. Published in Snapshot::timecodeStart
     ///        while the voice drives.
     Timecode timecodeStart;
+    /// @brief With @c loop: what happens at the loop point.
+    LoopSeam loopSeam{};  // explicit {} lets brace initializers omit it without a GCC/Clang warning
+    /// @brief With @c loop and a seam: its length in frames, at most half the loop.
+    int64_t seamFrames{};
 };
 
 /// @brief A change to one running (or pending) voice.
@@ -176,8 +180,17 @@ struct KeepTrimCommand {
     VoiceKey key;  ///< @brief Voice whose trim to keep.
 };
 
+/// @brief Change a running (or pending) voice's loop and loop point, as an edit of its
+///        step while it plays; the range and everything else stay as the voice started.
+struct LoopCommand {
+    VoiceKey key;         ///< @brief Voice to change; a missing voice is ignored.
+    bool loop;            ///< @brief Loop from now on, or play on to the end point and end.
+    LoopSeam seam;        ///< @brief What it does at the loop point (StartSpec::loopSeam).
+    int64_t seamFrames;   ///< @brief The seam's length (StartSpec::seamFrames).
+};
+
 /// @brief Any command the control thread can send to the engine.
-using Command = std::variant<StepCommand, FadeOutAllCommand, SeekCommand, TrimCommand, PauseCommand, KeepTrimCommand>;
+using Command = std::variant<StepCommand, FadeOutAllCommand, SeekCommand, TrimCommand, PauseCommand, KeepTrimCommand, LoopCommand>;
 
 /// @brief What one voice is doing, as seen in a Snapshot.
 struct VoiceState {
@@ -278,6 +291,10 @@ private:
         Timecode timecodeStart{};     // published while this voice drives; copied with it on a seek
         bool pad = false;             // started with a pad key; kept when the key is lost, so pause still skips it
         bool declickEnd = false;      // an end point before the file's end (not looping): ramp out before it
+        LoopSeam seam = LoopSeam::Cut;  // what a loop does at its loop point
+        int64_t seamFrames = 0;         // the seam's length, at most half the loop; 0 = a plain wrap
+        Fader seamGain{1.0f};           // FadeOutIn: down before the end point, up after the start point
+        bool seamDown = false;          // FadeOutIn: the fade down of this pass has started
         bool endRampStarted = false;  // that ramp has begun
     };
 
@@ -288,6 +305,7 @@ private:
     void seek(VoiceKey key, int64_t frame) noexcept;
     void trim(VoiceKey key, float gain) noexcept;
     void keepTrim(VoiceKey key) noexcept;
+    void setLoop(const LoopCommand& c) noexcept;
     void pause(bool paused) noexcept;
     bool frozen(const Voice& v) const noexcept;
     void retire(Voice& v) noexcept;
