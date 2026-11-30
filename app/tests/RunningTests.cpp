@@ -1,6 +1,7 @@
 // RunningTests.cpp: the running rows (fader and Keep, Fade then Stop, the position bar's seek) and
 // Pause / Resume, driven through the windowless app with synthetic fingers and a manual clock.
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -289,6 +290,29 @@ TEST_CASE("seek happens once, on release, at the release position") {
     REQUIRE(std::abs(voice(app, 1)->positionFrame - frameAt(x)) <= kBlock);
 }
 
+TEST_CASE("app: with snap Bar a seek released at 2.4 s lands on the bar start at 2.0 s") {
+    ManualClock clock;
+    Show show = threeSoundSteps();
+    show.files[0].beats = BeatGrid{{0, 1, 2, 3, 4, 5, 6, 7}, {0.0, 2.0, 4.0, 6.0}, {}};
+    show.settings.snap = Snap::Bar;
+    TestApp app(show);
+    app.waitHeads();
+    waitPeaks(app);
+    goAt(app, clock, 0);
+    app.audio(5);
+    auto& bar = AppTestAccess::barOf(AppTestAccess::row(app.main(), 1));
+    requireHittable(bar);
+    const int w = bar.getWidth(), y = bar.getHeight() / 2;
+    const int64_t length = app.session().sources().fileLengthFrames(1);
+    const int x = static_cast<int>(std::lround(2.4 * 48000.0 * w / static_cast<double>(length)));
+    const juce::Point<int> from(w / 10, y);
+    press(bar, from);
+    release(bar, from, {x, y});
+    app.audio(1);
+    // Pixels are coarser than the 0.6 s between 2.4 and the bar start, so 2.0 s is the only bar start near.
+    REQUIRE(std::abs(voice(app, 1)->positionFrame - 2 * 48000) <= kBlock);
+}
+
 TEST_CASE("a running bar draws its file's waveform once it is read") {
     ManualClock clock;
     TestApp app(threeSoundSteps());
@@ -548,6 +572,29 @@ TEST_CASE("The Ontime light shows only when the show sends to Ontime") {
     TestApp on(ontimeShow(false));
     on.tick();
     CHECK(AppTestAccess::ontimeLight(on.main()).isVisible());
+}
+
+
+// A dense grid (short bars, a long view) must not hatch over the waveform: lines closer than the
+// minimum gap are left out, so the ones drawn are at least that far apart.
+TEST_CASE("app: grid lines closer than the minimum gap are thinned out") {
+    std::vector<double> dense;
+    for (int i = 0; i < 100; ++i) dense.push_back(i * 0.1);  // 2 px apart at 200 px for 10 s
+    const auto xs = barLineXs(dense, 0.0, 10.0, 200, 8);
+    REQUIRE(xs.size() >= 20);  // still a grid, not nothing
+    for (size_t i = 1; i < xs.size(); ++i) CHECK(xs[i] - xs[i - 1] >= 8);
+    CHECK(barLineXs({1.0, 3.0, 5.0, 7.0}, 0.0, 8.0, 80, 8) == std::vector<int>{10, 30, 50, 70});  // sparse: all stay
+}
+
+TEST_CASE("app: bar lines sit at the bar starts inside the range") {
+    const std::vector<double> bars{1.0, 3.0, 5.0, 7.0};
+    CHECK(barLineXs(bars, 2.0, 6.0, 100) == std::vector<int>{25, 75});
+    CHECK(barLineXs(bars, 0.0, 8.0, 80) == std::vector<int>{10, 30, 50, 70});
+    CHECK(barLineXs(bars, 3.0, 5.0, 100) == std::vector<int>{0});  // the start is in, the end is not
+    CHECK(barLineXs(bars, 6.0, 6.0, 100).empty());
+    CHECK(barLineXs(bars, 0.0, 8.0, 0).empty());
+    CHECK(barLineXs({}, 0.0, 8.0, 100).empty());
+    CHECK(barLineXs({1.0, 1.001}, 0.0, 100.0, 10) == std::vector<int>{0});  // one column, one line
 }
 
 }  // namespace bigtop::app

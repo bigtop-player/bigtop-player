@@ -131,6 +131,24 @@ TEST_CASE("zoom goes down to 1 s across and back out to the whole file") {
     CHECK(w.visibleSeconds() == Catch::Approx(8.0));
 }
 
+// Zoomed in while the step plays, the view turns the page when the playhead leaves it, so the
+// running position stays in sight; inside the view it stays put (no constant scrolling).
+TEST_CASE("a zoomed editor waveform follows the playhead") {
+    Editing e(2);
+    auto& w = readyWave(e, 2);
+    for (int i = 0; i < 10; ++i) w.zoomIn();  // 1 s across
+    const double start = w.viewStartSeconds();
+    w.setPlayhead(start + 0.5);
+    CHECK(w.viewStartSeconds() == start);  // inside: no move
+    w.setPlayhead(6.0);                     // past the right edge
+    CHECK(w.viewStartSeconds() <= 6.0);
+    CHECK(w.viewStartSeconds() + w.visibleSeconds() > 6.0);
+    CHECK(w.visibleSeconds() == Catch::Approx(1.0));  // the zoom stays
+    w.setPlayhead(1.0);                     // a seek back, left of the view
+    CHECK(w.viewStartSeconds() <= 1.0);
+    CHECK(w.viewStartSeconds() + w.visibleSeconds() > 1.0);
+}
+
 TEST_CASE("a file shorter than 1 s zooms no further than itself") {
     ManualClock clock;
     TestApp app(threeSoundSteps(), 1366, 768, 0.2);
@@ -327,6 +345,56 @@ TEST_CASE("the editor waveform shows where the playing sound is") {
     const auto snap = e.app.session().snapshot();
     REQUIRE(snap.numVoices == 1);
     CHECK(*now.playheadSeconds() == Catch::Approx(static_cast<double>(snap.voices[0].positionFrame) / 48000.0).margin(0.05));
+}
+
+namespace {
+// Plays step 3 (file 2) a little way in and returns its editor waveform.
+WaveformEditor& playing(Editing& e) {
+    readyWave(e, 2);
+    e.app.session().controller().selectNext(1);
+    AppTestAccess::go(e.app.main());
+    e.app.audio(20);
+    e.app.tick();
+    return AppTestAccess::waveform(e.editor);
+}
+double voiceSeconds(Editing& e) {
+    const auto snap = e.app.session().snapshot();
+    return snap.numVoices == 1 ? static_cast<double>(snap.voices[0].positionFrame) / 48000.0 : -1.0;
+}
+}  // namespace
+
+TEST_CASE("a tap on the editor waveform seeks the playing step") {
+    Editing e(2);
+    auto& w = playing(e);
+    REQUIRE(w.playheadSeconds());
+    const juce::Point<int> at(static_cast<int>(w.getWidth() * 0.4), w.getHeight() / 3);
+    press(w, at);
+    release(w, at, at);
+    e.app.audio(2);
+    e.app.tick();
+    const double want = w.secondsAt(at.x);
+    CHECK(voiceSeconds(e) == Catch::Approx(want).margin(0.1));
+}
+
+TEST_CASE("a drag from the start handle on the playing step moves it and does not seek") {
+    Editing e(2);
+    auto& w = playing(e);
+    const double before = voiceSeconds(e);
+    dragWave(w, 0.0, 2.0);
+    e.app.audio(2);
+    e.app.tick();
+    CHECK(e.sound(2).startSeconds > 1.0);
+    CHECK(voiceSeconds(e) < before + 0.5);  // not at 2 s from a seek, only what the audio advanced
+}
+
+TEST_CASE("a tap on the editor waveform does nothing while the step is not playing") {
+    Editing e(2);
+    auto& w = readyWave(e, 2);
+    const juce::Point<int> at(w.getWidth() / 2, w.getHeight() / 3);
+    press(w, at);
+    release(w, at, at);
+    e.app.audio(2);
+    CHECK(e.app.session().snapshot().numVoices == 0);
 }
 
 TEST_CASE("the open editor follows the selected row") {
@@ -527,5 +595,206 @@ TEST_CASE("Show settings edit the Ontime switch, host and port; a junk host is r
     CHECK(app.session().status().message == "Not a host name or IPv4 address");
     CHECK(s.ontimePort == 4001);
 }
+
+
+namespace {
+
+// Eight beats a second apart, bars of four from the first.
+BeatGrid eightBeats() { return BeatGrid{{1, 2, 3, 4, 5, 6, 7, 8}, {1.0, 5.0}, {}}; }
+
+const BeatGrid& gridOf(Editing& e, FileId file) {
+    for (const auto& f : e.app.session().controller().show().files)
+        if (f.id == file && f.beats) return *f.beats;
+    FAIL("no grid");
+    std::abort();
+}
+
+Show gridShow() {
+    Show show = editorShow();
+    for (auto& f : show.files) f.beats = eightBeats();
+    return show;
+}
+
+}  // namespace
+
+TEST_CASE("app: a bars-of-3 request on beat 4 changes the file's downbeats and Undo gives the model's back") {
+    Editing e(2, gridShow());
+    auto& w = readyWave(e, 2);
+    BeatGrid expected = eightBeats();
+    barsOfN(expected, 3, 3);
+    REQUIRE(downbeats(expected) != downbeats(eightBeats()));
+    w.chooseBeatEdit({BeatEditRequest::BarsOfN, 3, 3});
+    CHECK(downbeats(gridOf(e, 2)) == downbeats(expected));
+    CHECK_FALSE(gridOf(e, 2).handBars.empty());
+    w.chooseBeatEdit({BeatEditRequest::UndoBarChanges, 0, 4});
+    CHECK(downbeats(gridOf(e, 2)) == std::vector<double>{1.0, 5.0});
+}
+
+TEST_CASE("app: Analyse again asks first; after a yes the grid is gone and the file is queued") {
+    ManualClock clock;
+    std::atomic<int> calls{0};
+    TestApp app(gridShow(), 1366, 768, 8.0, [&](const juce::File&, const std::atomic<bool>&) {
+        ++calls;
+        return io::AnalysisResult{true, {{0.5, 1.0}, {0.5}}, {}};
+    });
+    AppTestAccess::openEditor(app.main(), 2);
+    app.tick();
+    app.waitUntil([&] { return app.session().peaks(2) != nullptr; });
+    app.tick();
+    auto& w = AppTestAccess::waveform(AppTestAccess::editor(app.main()));
+    w.chooseBeatEdit({BeatEditRequest::AnalyseAgain, 0, 4});
+    auto* box = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+    REQUIRE(box != nullptr);
+    box->exitModalState(0);  // Cancel
+    app.pumpMessages(50);
+    CHECK(calls == 0);
+    CHECK(app.session().beatGrid(2) != nullptr);
+    w.chooseBeatEdit({BeatEditRequest::AnalyseAgain, 0, 4});
+    box = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+    REQUIRE(box != nullptr);
+    box->exitModalState(1);
+    app.pumpMessages(50);
+    app.waitUntil([&] { return calls == 1; });
+    app.waitUntil([&] { return app.session().beatGrid(2) != nullptr && app.session().beatGrid(2)->beats == std::vector<double>{0.5, 1.0}; });
+}
+
+TEST_CASE("app: the status line follows the beat state, and no grid is drawn or menu offered while detection is off") {
+    CHECK(beatStatusText(BeatState::Analysing) == "Analysing beats...");
+    CHECK(beatStatusText(BeatState::Waiting) == "Beats not analysed yet");
+    CHECK(beatStatusText(BeatState::NoneFound) == "No beats found");
+    CHECK(beatStatusText(BeatState::Off) == "Beat detection is off");
+    CHECK(beatStatusText(BeatState::Done).isEmpty());
+    ManualClock clock;
+    TestApp app(gridShow(), 1366, 768, 8.0, [](const juce::File&, const std::atomic<bool>&) { return io::AnalysisResult{true, {{0.5}, {0.5}}, {}}; });
+    AppTestAccess::openEditor(app.main(), 2);
+    app.tick();
+    auto& w = AppTestAccess::waveform(AppTestAccess::editor(app.main()));
+    CHECK(w.beatNear(w.xOf(3.0)) == 2);
+    CHECK_FALSE(w.beatNear(w.xOf(3.0) + WaveformEditor::kGrabPx + 3).has_value());
+    app.session().setBeatDetection(false);
+    app.tick();
+    CHECK(app.session().beatGrid(2) == nullptr);
+    CHECK_FALSE(w.beatNear(w.xOf(3.0)).has_value());  // no grid, so no menu
+}
+
+namespace {
+
+// Song A (file 2) with a beat every half second up to 7.5 s, bars of four beats, and a pause
+// (three seconds without beats) on Intro's file.
+Show snapShow(Snap snap) {
+    Show show = editorShow();
+    BeatGrid even;
+    for (int i = 0; i < 16; ++i) even.beats.push_back(0.5 * i);
+    even.modelDownbeats = {0.0, 2.0, 4.0, 6.0};
+    show.files[1].beats = even;
+    show.files[0].beats = BeatGrid{{0.5, 1.0, 4.0, 4.5}, {0.5}, {}};
+    show.settings.snap = snap;
+    return show;
+}
+
+}  // namespace
+
+TEST_CASE("app: Snap Beat moves a dropped start and a typed end to the nearest beat") {
+    Editing e(2, snapShow(Snap::Beat));
+    auto& w = readyWave(e, 2);
+    const double perPixel = w.visibleSeconds() / static_cast<double>(w.getWidth());
+    dragWave(w, 0.0, 1.12);
+    CHECK(e.sound(2).startSeconds == Catch::Approx(1.0));
+    REQUIRE(perPixel < 0.2);  // the drop was nearer to 1.0 than to 1.5
+    e.field("End").onCommit(3.3);
+    REQUIRE(e.sound(2).endSeconds);
+    CHECK(*e.sound(2).endSeconds == Catch::Approx(3.5));
+}
+
+TEST_CASE("app: Snap Bar moves a typed start to the nearest bar start") {
+    Editing e(2, snapShow(Snap::Bar));
+    e.field("Start").onCommit(2.9);
+    CHECK(e.sound(2).startSeconds == Catch::Approx(2.0));
+}
+
+TEST_CASE("app: nothing snaps with snap off, without a grid, with detection off or inside a pause") {
+    SECTION("snap off") {
+        Editing e(2, snapShow(Snap::Off));
+        e.field("Start").onCommit(1.12);
+        CHECK(e.sound(2).startSeconds == Catch::Approx(1.12));
+    }
+    SECTION("a file without a grid") {
+        Show show = snapShow(Snap::Beat);
+        show.files[1].beats.reset();
+        Editing e(2, show);
+        e.field("Start").onCommit(1.12);
+        CHECK(e.sound(2).startSeconds == Catch::Approx(1.12));
+    }
+    SECTION("beat detection off") {
+        Editing e(2, snapShow(Snap::Beat));
+        e.app.session().setBeatDetection(false);
+        e.field("Start").onCommit(1.12);
+        CHECK(e.sound(2).startSeconds == Catch::Approx(1.12));
+    }
+    SECTION("inside a gap of more than 2 s") {
+        Editing e(1, snapShow(Snap::Beat));
+        e.field("Start").onCommit(2.5);  // between the beats at 1.0 and 4.0
+        CHECK(e.sound(1).startSeconds == Catch::Approx(2.5));
+    }
+}
+
+TEST_CASE("app: switching snap from Off to Bar leaves every stored start and end alone") {
+    Show show = snapShow(Snap::Off);
+    show.steps[1].sound->startSeconds = 1.12;
+    Editing e(2, show);
+    AppTestAccess::openShowSettings(e.app.main());
+    e.app.tick();
+    auto* bar = dynamic_cast<juce::TextButton*>(findById(AppTestAccess::settingsPanel(e.app.main()), "snap2"));
+    REQUIRE(bar != nullptr);
+    tap(*bar, bar->getLocalBounds().getCentre());
+    CHECK(e.app.session().controller().show().settings.snap == Snap::Bar);
+    CHECK(e.sound(2).startSeconds == Catch::Approx(1.12));
+    CHECK(e.sound(2).endSeconds == std::optional<double>(5.0));
+}
+
+TEST_CASE("app: a failed file offers Analyse again in Edit mode, and a click queues it") {
+    ManualClock clock;
+    std::atomic<int> calls{0};
+    std::atomic<bool> fail{true};
+    TestApp app(threeSoundSteps(), 1366, 768, 8.0, [&](const juce::File&, const std::atomic<bool>&) {
+        ++calls;
+        if (fail) return io::AnalysisResult{false, {}, "helper exited with code 3"};
+        return io::AnalysisResult{true, {{0.5, 1.0}, {0.5}}, {}};
+    });
+    app.waitUntil([&] { return app.session().beatState(2) == BeatState::Failed; });
+    AppTestAccess::openEditor(app.main(), 2);
+    app.tick();
+    app.waitUntil([&] { return app.session().peaks(2) != nullptr; });
+    app.tick();
+    auto& w = AppTestAccess::waveform(AppTestAccess::editor(app.main()));
+    auto* retry = dynamic_cast<juce::TextButton*>(findById(w, "analyseAgain"));
+    REQUIRE(retry != nullptr);
+    CHECK(retry->isVisible());
+    SECTION("not in Rehearsal mode") {
+        AppTestAccess::pickMode(app.main(), ShowMode::Rehearsal);
+        app.tick();
+        CHECK_FALSE(retry->isVisible());
+    }
+    SECTION("a click analyses the file again") {
+        const int before = calls;
+        fail = false;
+        tap(*retry, retry->getLocalBounds().getCentre());
+        app.waitUntil([&] { return app.session().beatGrid(2) != nullptr; });
+        CHECK(calls > before);
+        app.tick();
+        CHECK_FALSE(retry->isVisible());  // no longer failed
+    }
+}
+
+TEST_CASE("app: the button is hidden while analysing or done") {
+    ManualClock clock;
+    TestApp app(gridShow(), 1366, 768, 8.0, [](const juce::File&, const std::atomic<bool>&) { return io::AnalysisResult{true, {{0.5}, {0.5}}, {}}; });
+    AppTestAccess::openEditor(app.main(), 2);
+    app.tick();
+    auto* retry = dynamic_cast<juce::TextButton*>(findById(AppTestAccess::waveform(AppTestAccess::editor(app.main())), "analyseAgain"));
+    REQUIRE(retry != nullptr);
+    CHECK_FALSE(retry->isVisible());  // Done
+}
+
 
 }  // namespace bigtop::app

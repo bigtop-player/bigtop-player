@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "MarkerLabels.h"
 #include "Pointer.h"
 #include "bigtop/io/Waveform.h"
 #include "UiClock.h"
@@ -17,8 +18,20 @@
 
 namespace bigtop::app {
 
+std::vector<int> barLineXs(const std::vector<double>& bars, double start, double end, int width, int minGapPx) {
+    std::vector<int> xs;
+    if (width <= 0 || end <= start) return xs;
+    for (auto it = std::lower_bound(bars.begin(), bars.end(), start); it != bars.end() && *it < end; ++it) {
+        const int x = static_cast<int>(std::lround((*it - start) / (end - start) * width));
+        if (xs.empty() || x - xs.back() >= std::max(minGapPx, 1)) xs.push_back(x);
+    }
+    return xs;
+}
+
 namespace {
 
+constexpr int kBarGapPx = 8;          // bar lines closer than this thin out (no hatching)
+constexpr float kBarTickPx = 5.0f;    // bar ticks over the wave at the top and bottom edges
 constexpr double kFaderMaxDb = 12.0;    // the engine's trim ceiling
 constexpr double kFaderMinDb = -60.0;   // lowest dB step; below it is the -inf position
 constexpr double kFaderInfPos = -61.0;  // slider value of the -inf position
@@ -59,6 +72,13 @@ public:
         repaint();
     }
 
+    /// Sets the file's bar starts in seconds (empty = no grid): drawn as lines, no beat ticks.
+    void setBars(std::vector<double> bars) {
+        if (bars == bars_) return;
+        bars_ = std::move(bars);
+        repaint();
+    }
+
     /// Sets the file's waveform summary (null = none yet: the plain bar is drawn).
     void setPeaks(std::shared_ptr<const io::Peaks> peaks) {
         if (peaks == peaks_) return;
@@ -87,7 +107,9 @@ public:
             // Its own darker panel sets the waveform apart from the row's background.
             g.setColour(juce::Colour(0xff15181b));
             g.fillRoundedRectangle(track.getX(), 0.0f, track.getWidth(), static_cast<float>(getHeight()), 3.0f);
+            paintBars(g, track, false);  // behind the wave, so the wave stays readable
             paintWave(g, track, x);
+            paintBars(g, track, true);
             // The playhead covers exactly the height the wave uses (paintWave keeps 2 px from the edges).
             headTop = 2.0f;
             headBottom = static_cast<float>(getHeight()) - 2.0f;
@@ -131,29 +153,53 @@ public:
     }
 
 private:
-    // Markers in the range: a thin line each; a label where it fits before the next marker
-    // (at least 40 px), so the operator sees what is coming without the bar getting busy.
+    // Markers in the range: a thin line each; a label where it fits without printing over the
+    // next one, so the operator sees what is coming without the bar getting busy.
     void paintMarkers(juce::Graphics& g, juce::Rectangle<float> track) {
         if (end_ <= start_ || markers_.empty()) return;
-        g.setFont(juce::FontOptions(11.0f));
+        const auto font = juce::FontOptions(11.0f);
+        g.setFont(font);
         const auto xAt = [&](double seconds) {
             const double f = (seconds * io::kEngineSampleRate - static_cast<double>(start_)) / static_cast<double>(end_ - start_);
             return track.getX() + static_cast<float>(f) * track.getWidth();
         };
-        for (size_t i = 0; i < markers_.size(); ++i) {
-            const float x = xAt(markers_[i].seconds);
+        std::vector<int> xs;
+        std::vector<juce::String> texts;
+        for (const auto& m : markers_) {
+            const float x = xAt(m.seconds);
             if (x < track.getX() || x > track.getRight()) continue;
             g.setColour(juce::Colour(0xffffd23f).withAlpha(0.8f));
             g.fillRect(x - 0.5f, 0.0f, 1.0f, static_cast<float>(getHeight()));
-            const float next = i + 1 < markers_.size() ? std::min(xAt(markers_[i + 1].seconds), track.getRight()) : track.getRight();
-            if (next - x >= 40.0f)
-                g.drawText(juce::String::fromUTF8(markers_[i].label.c_str()), juce::Rectangle<float>(x + 3.0f, 0.0f, next - x - 4.0f, 13.0f),
-                           juce::Justification::topLeft, true);
+            xs.push_back(static_cast<int>(x));
+            texts.push_back(juce::String::fromUTF8(m.label.c_str()));
         }
+        const auto placed = placeMarkerLabels(xs, texts, font, 3, 1, 0, 13);
+        for (size_t k = 0; k < placed.size(); ++k)
+            if (!placed[k].isEmpty()) g.drawText(texts[k], placed[k].toFloat(), juce::Justification::topLeft, true);
     }
 
     // The waveform across the bar's full height, one min/max line per pixel column of the
     // track: blue left of the playhead (played), grey right of it.
+    // Bar lines, thinned to at least kBarGapPx apart. Behind the wave (ticks false): faint full-height
+    // lines that show between its peaks. Over the wave (ticks true): short ticks at the top and bottom
+    // edges, so a loud song that fills the row still shows its bars without the wave being covered.
+    // Only data in memory.
+    void paintBars(juce::Graphics& g, juce::Rectangle<float> track, bool ticks) const {
+        if (bars_.empty() || end_ <= start_) return;
+        const float h = static_cast<float>(getHeight());
+        g.setColour(juce::Colours::white.withAlpha(ticks ? 0.75f : 0.22f));
+        for (const int bx : barLineXs(bars_, static_cast<double>(start_) / io::kEngineSampleRate,
+                                      static_cast<double>(end_) / io::kEngineSampleRate, static_cast<int>(track.getWidth()), kBarGapPx)) {
+            const float x = track.getX() + static_cast<float>(bx);
+            if (ticks) {
+                g.fillRect(x, 0.0f, 1.0f, kBarTickPx);
+                g.fillRect(x, h - kBarTickPx, 1.0f, kBarTickPx);
+            } else {
+                g.fillRect(x, 0.0f, 1.0f, h);
+            }
+        }
+    }
+
     void paintWave(juce::Graphics& g, juce::Rectangle<float> track, float playX) {
         const int cols = static_cast<int>(track.getWidth());
         // A 30 Hz repaint only moves the playhead: the columns are sliced again only when what they show changes.
@@ -181,6 +227,7 @@ private:
     int64_t cachedStart_ = 0, cachedEnd_ = 0;
     std::vector<float> lo_, hi_;
     std::vector<Marker> markers_;
+    std::vector<double> bars_;
     int64_t start_ = 0, end_ = 0, position_ = 0;
     bool dragging_ = false;
     int dragX_ = 0;
@@ -225,6 +272,10 @@ public:
             addAndMakeVisible(l);
         }
         bar_.onSeek = [this](int64_t frame) {
+            // Snap on release only (the thumb followed the finger freely); the start and end points are not changed.
+            if (const Step* step = findStep(controller_.show(), key_); step != nullptr && step->sound)
+                frame = secondsToFrames(session_.snapTime(step->sound->file, static_cast<double>(frame) / io::kEngineSampleRate),
+                                        io::kEngineSampleRate);
             if (!controller_.seek(key_, static_cast<double>(frame) / io::kEngineSampleRate))
                 session_.flash(tr("Engine busy, press again"));
         };
@@ -321,6 +372,8 @@ public:
         bar_.setRange(start, end);
         bar_.setPeaks(std::move(peaks));
         bar_.setMarkers(markers != nullptr ? *markers : std::vector<Marker>{});
+        const BeatGrid* grid = step != nullptr && step->sound ? session_.beatGrid(step->sound->file) : nullptr;
+        bar_.setBars(grid != nullptr ? downbeats(*grid) : std::vector<double>{});
         bar_.setPosition(v.positionFrame);
         elapsed_.setText(formatMinutesSeconds(v.positionFrame - start), juce::dontSendNotification);
         if (v.pending) {

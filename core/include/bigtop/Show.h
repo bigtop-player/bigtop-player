@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "bigtop/BeatGrid.h"
+
 namespace bigtop {
 
 /// @brief Identifies a step within a show.
@@ -102,6 +104,9 @@ struct AudioFile {
     /// @brief Markers on the file, in time order; shared by every step and pad that plays it.
     ///        Optional in JSON (omitted when empty).
     std::vector<Marker> markers{};
+    /// @brief Beats and bars found by the beat model plus the hand edits; unset = not analysed.
+    ///        Optional in JSON (omitted when unset).
+    std::optional<BeatGrid> beats{};
     /// @brief Member-wise equality.
     /// @param other File to compare with.
     /// @return True if all fields are equal.
@@ -231,6 +236,8 @@ struct Settings {
     /// @brief Visible pad grid rows; kMinPadRows..kMaxPadRows, and padRows * padCols <= kMaxPads.
     int padRows = 4;
     int padCols = 2;  ///< @brief Visible pad grid columns; kMinPadCols..kMaxPadCols.
+    /// @brief What start, end and marker positions snap to in the editor. Optional in JSON ("snap").
+    Snap snap = Snap::Off;
     /// @brief Member-wise equality.
     /// @param other Settings to compare with.
     /// @return True if all fields are equal.

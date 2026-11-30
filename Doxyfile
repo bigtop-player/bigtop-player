@@ -7,7 +7,7 @@ PROJECT_NAME           = "Bigtop Player"
 OUTPUT_DIRECTORY       = build
 HTML_OUTPUT            = docs
 # Document core, io and the app.
-INPUT                  = core/include core/src io/include io/src app
+INPUT                  = core/include core/src io/include io/src app analyze
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.cpp
 

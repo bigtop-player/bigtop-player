@@ -169,6 +169,37 @@ void ShowSettingsPanel::rebuild() {
     pullPause(true);
     y += kRow + kGap;
 
+    // Snap: where dropped start and end handles, typed times and seeks land while beat detection is on.
+    label(tr("Snap"), 0, 190);
+    {
+        const std::pair<Snap, juce::String> choices[] = {{Snap::Off, tr("Off")}, {Snap::Beat, tr("Beat")}, {Snap::Bar, tr("Bar")}};
+        int x = 190;
+        const int each = (width - 190) / 3;
+        for (const auto& [value, name] : choices) {
+            auto& b = adopt(content_, owned_, std::make_unique<juce::TextButton>(name));
+            b.setComponentID("snap" + juce::String(static_cast<int>(value)));
+            b.setBounds(x, y, each - 4, kRow);
+            x += each;
+            b.setClickingTogglesState(true);
+            b.setRadioGroupId(203);
+            b.setColour(juce::TextButton::buttonOnColourId, kAccent);
+            b.setWantsKeyboardFocus(false);
+            b.setEnabled(editable);
+            b.onClick = [this, value = value] {
+                session_.edit(Action::ShowSettings, [value](Show& s) {
+                    if (s.settings.snap == value) return false;
+                    s.settings.snap = value;  // nothing already stored is moved
+                    return true;
+                });
+            };
+            pulls_.push_back([this, &b, value = value](bool) {
+                if (session_.isOpen()) b.setToggleState(session_.controller().show().settings.snap == value, juce::dontSendNotification);
+            });
+            pulls_.back()(true);
+        }
+        y += kRow + kGap;
+    }
+
     // Art-Net target: used only with the "Default" adapter (design 9).
     label(tr("Art-Net target"), 0, 150);
     auto& target = adopt(content_, owned_, std::make_unique<juce::TextEditor>());

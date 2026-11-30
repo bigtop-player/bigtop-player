@@ -189,8 +189,17 @@ struct LoopCommand {
     int64_t seamFrames;   ///< @brief The seam's length (StartSpec::seamFrames).
 };
 
+/// @brief Move the end point of a running (or pending) voice, as an edit of its step or pad while it plays.
+/// @note The end is clamped to [start + 1, the source's length]. A sound already past the new end
+///       ramps out over the declick time; a looping one wraps to its start through a crossfade.
+struct EndPointCommand {
+    VoiceKey key;       ///< @brief Voice to change; a missing voice is ignored.
+    int64_t endFrame;   ///< @brief The new end point, in source frames (a large value means the file's end).
+};
+
 /// @brief Any command the control thread can send to the engine.
-using Command = std::variant<StepCommand, FadeOutAllCommand, SeekCommand, TrimCommand, PauseCommand, KeepTrimCommand, LoopCommand>;
+using Command = std::variant<StepCommand, FadeOutAllCommand, SeekCommand, TrimCommand, PauseCommand, KeepTrimCommand, LoopCommand,
+                             EndPointCommand>;
 
 /// @brief What one voice is doing, as seen in a Snapshot.
 struct VoiceState {
@@ -306,6 +315,7 @@ private:
     void trim(VoiceKey key, float gain) noexcept;
     void keepTrim(VoiceKey key) noexcept;
     void setLoop(const LoopCommand& c) noexcept;
+    void setEndPoint(const EndPointCommand& c) noexcept;
     void pause(bool paused) noexcept;
     bool frozen(const Voice& v) const noexcept;
     void retire(Voice& v) noexcept;

@@ -40,6 +40,16 @@ Show demoShow() {
     show.settings.goGuardSeconds = 0.0;  // GOs come back to back here
     for (int n = 0; n < kTones; ++n)
         show.files.push_back({static_cast<FileId>(n + 1), "audio/tone" + std::to_string(n) + ".flac", 0.0, ""});
+    // A made-up grid (120 BPM in 4/4) on every tone, so the editor and the running rows show beats
+    // and bars without any analysis running.
+    for (auto& file : show.files) {
+        BeatGrid grid;
+        for (int b = 0; b < kToneSeconds * 2; ++b) {
+            grid.beats.push_back(b * 0.5);
+            if (b % 4 == 0) grid.modelDownbeats.push_back(b * 0.5);
+        }
+        file.beats = grid;
+    }
     const char* names[] = {"Intro loop", "Opening song", "Announcement"};
     for (StepId id = 1; id <= kDemoSteps; ++id) {
         if (id == 4) {
@@ -304,6 +314,9 @@ int render(const juce::File& outDir, std::initializer_list<int> widths, bool doc
     int result = 0;
     // Invented adapters from the documentation ranges (RFC 5737): nothing of this machine is ever shown.
     ShowSession::Offline offline;
+    // Beat detection counts as available, so Settings does not say "not available". Every demo file
+    // already has its grid, so this never runs the helper.
+    offline.analyse = [](const juce::File&, const std::atomic<bool>&) { return io::AnalysisResult{}; };
     offline.savedTime = "20:00:00";  // the clock would make every re-render differ
     offline.outputPeaks = [] { return io::OutputPeaks{0.45f, 0.4f}; };  // a steady level, so the meter shows in the images
     offline.adapters = {{juce::IPAddress("198.51.100.20"), juce::IPAddress("198.51.100.255"), "Ethernet"},

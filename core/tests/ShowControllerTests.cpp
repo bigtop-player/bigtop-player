@@ -439,6 +439,65 @@ TEST_CASE_METHOD(Fixture, "Ticking Loop while the step plays makes the running s
     CHECK(e.snapshot().numVoices == 1);
 }
 
+TEST_CASE_METHOD(Fixture, "Moving the end point later while the step plays lets it play on", "[controller]") {
+    Show show = twoTrackShow();
+    show.steps[0].sound->endSeconds = 1.0;
+    c.setShow(show);
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    render(e, 200);
+    show.steps[0].sound->endSeconds = 2.0;
+    c.updateShow(show);
+    const auto out = render(e, 1000);
+    CHECK(out[950] > 0.0f);  // frame 1150: past the old end point
+    CHECK(e.snapshot().numVoices == 1);
+    render(e, 900);
+    CHECK(e.snapshot().numVoices == 0);  // ended at the new end point, 2 s
+}
+
+TEST_CASE_METHOD(Fixture, "Moving the end point before the playhead ends the sound over the declick", "[controller]") {
+    Show show = twoTrackShow();
+    c.setShow(show);  // no end point: plays to the file's end
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    std::vector<float> out = render(e, 500);
+    out.erase(out.begin(), out.end() - 1);  // keep the last sample, so the first step is measured too
+    show.steps[0].sound->endSeconds = 0.3;
+    c.updateShow(show);
+    const auto after = render(e, static_cast<int>(kDeclickSeconds * 1000) + 5);
+    out.insert(out.end(), after.begin(), after.end());
+    CHECK(e.snapshot().numVoices == 0);
+    float step = 0.0f;
+    for (size_t i = 1; i < out.size(); ++i) step = std::max(step, std::abs(out[i] - out[i - 1]));
+    // A DC source of 1.0 ramped out over the declick; a hard cut would step by 1.
+    CHECK(step <= 1.1f * 1.5708f / static_cast<float>(kDeclickSeconds * 1000));
+}
+
+TEST_CASE_METHOD(Fixture, "A looping step wraps at a new end point", "[controller]") {
+    Show show = twoTrackShow();
+    show.steps[0].sound->endSeconds = 2.0;
+    show.steps[0].sound->loop = true;
+    c.setShow(show);
+    REQUIRE(c.go(0.0) == GoResult::Ran);
+    render(e, 200);
+    show.steps[0].sound->endSeconds = 0.5;
+    c.updateShow(show);
+    render(e, 600);
+    const auto snap = e.snapshot();
+    REQUIRE(snap.numVoices == 1);
+    CHECK(snap.voices[0].positionFrame < 500);  // it wrapped
+}
+
+TEST_CASE_METHOD(Fixture, "A pad's new end point reaches the playing pad", "[controller]") {
+    Show s = twoTrackShow();
+    s.pads[0] = Pad{.name = "Cue", .file = 1, .levelDb = 0.0, .startSeconds = 1.0, .endSeconds = 3.0};
+    c.setShow(s);
+    REQUIRE(c.triggerPad(0));
+    render(e, 200);
+    s.pads[0].endSeconds = 1.5;
+    c.updateShow(s);
+    render(e, 400);
+    CHECK(e.snapshot().numVoices == 0);
+}
+
 TEST_CASE_METHOD(Fixture, "Unticking Loop while it plays lets the sound end at its end point", "[controller]") {
     Show show = twoTrackShow();
     show.steps[0].sound->endSeconds = 1.0;

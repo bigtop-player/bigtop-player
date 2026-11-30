@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <utility>
 
 #include "bigtop/Gain.h"
@@ -45,6 +47,9 @@ int64_t seamFramesOf(const Sound& s, double rate) {
 }  // namespace
 
 void ShowController::updateShow(Show show) {
+    const auto endFrameOf = [this](const std::optional<double>& end) {
+        return end ? toFrames(*end) : std::numeric_limits<int64_t>::max();
+    };
     // Loop edits reach the sounds playing now; everything else applies from the next GO.
     for (const Step& now : show.steps) {
         const auto was = std::find_if(show_.steps.begin(), show_.steps.end(), [&](const Step& s) { return s.id == now.id; });
@@ -53,7 +58,12 @@ void ShowController::updateShow(Show show) {
         const bool seamTime = b.loop && b.loopSeam != LoopSeam::Cut && a.fadeInSeconds != b.fadeInSeconds;
         if (a.loop != b.loop || a.loopSeam != b.loopSeam || seamTime)
             engine_.post(LoopCommand{now.id, b.loop, b.loopSeam, seamFramesOf(b, engine_.sampleRate())});
+        if (a.endSeconds != b.endSeconds) engine_.post(EndPointCommand{now.id, endFrameOf(b.endSeconds)});
     }
+    // Pads the same way; an unset end point is the file's length.
+    for (size_t i = 0; i < show.pads.size() && i < show_.pads.size(); ++i)
+        if (show_.pads[i].endSeconds != show.pads[i].endSeconds)
+            engine_.post(EndPointCommand{kPadKeyBase + static_cast<VoiceKey>(i), endFrameOf(show.pads[i].endSeconds)});
     // Remember the next step by id: its index changes when steps are inserted or moved.
     const bool hadNext = next_ < static_cast<int>(show_.steps.size());
     const StepId nextId = hadNext ? show_.steps[static_cast<size_t>(next_)].id : 0;

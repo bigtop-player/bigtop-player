@@ -11,10 +11,18 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "BeatQueue.h"
+#include "bigtop/BeatGrid.h"
 #include "bigtop/Show.h"
 #include "bigtop/io/Waveform.h"
 
 namespace bigtop::app {
+
+/// @brief The line the waveform shows in place of a grid.
+/// @param state Where the file's beat analysis stands.
+/// @return "Analysing beats...", "Beats not analysed yet", "No beats found", "Beat analysis failed" or "Beat detection is off"
+///         for the matching state; empty for the others (a grid is drawn, or the build has no detection).
+juce::String beatStatusText(BeatState state);
 
 /// @brief Shows a file's waveform with its start and end points as handles to drag.
 ///
@@ -29,8 +37,8 @@ public:
     static constexpr int kHeight = 120;               ///< @brief Height in the editors.
     static constexpr double kMinSpanSeconds = 1.0;    ///< @brief Narrowest zoom: 1 s across.
     static constexpr int kGrabPx = 16;                ///< @brief A press this close to a handle grabs it (finger size).
-    static constexpr int kMarkerStrip = 28;           ///< @brief The bottom strip where markers are grabbed and labelled.
-    static constexpr int kFineDelayMs = 150;  ///< @brief The view must rest this long before a detail read starts.           ///< @brief The bottom strip where markers are grabbed and labelled.
+    static constexpr int kMarkerStrip = 36;           ///< @brief The bottom strip where markers are grabbed and labelled.
+    static constexpr int kFineDelayMs = 150;  ///< @brief The view must rest this long before a detail read starts.
 
     WaveformEditor();
 
@@ -65,6 +73,26 @@ public:
     /// @brief The file's markers, in time order.
     /// @param markers The markers.
     void setMarkers(std::vector<Marker> markers);
+    /// @brief The file's beat grid, drawn as thin beat ticks and stronger bar lines.
+    /// @param grid The grid (copied), or null for none.
+    /// @param status What to say instead while there is no grid (see beatStatusText()); may be empty.
+    /// @param failed True when the file's analysis failed: an editable waveform then offers "Analyse again"
+    ///        (there are no bar changes to lose, so it fires onBeatEdit without asking).
+    void setBeats(const BeatGrid* grid, juce::String status, bool failed = false);
+    /// @brief Fired by the beat menu (right-click, or a long press, on a beat) with the chosen correction.
+    std::function<void(BeatEditRequest)> onBeatEdit;
+    /// @brief Raised on release after a tap or drag that started away from the handles and the marker strip,
+    /// while a playhead is shown (the step plays), unless the view was scrolled or zoomed meanwhile.
+    /// Argument: the seconds into the file under the finger.
+    std::function<void(double)> onSeek;
+    /// @brief Takes a correction chosen in the beat menu: "Analyse again" asks first (it drops the
+    ///        bar changes), the others go straight to onBeatEdit.
+    /// @param request The correction.
+    void chooseBeatEdit(BeatEditRequest request);
+    /// @brief The beat a press at a column grabs.
+    /// @param x Column in this component.
+    /// @return Index into the grid's beats of the nearest beat within kGrabPx, or nullopt.
+    std::optional<size_t> beatNear(int x) const;
     /// @brief Where the playing sound is, drawn as a white line; nullopt while it does not play.
     /// @param seconds The position in the file.
     void setPlayhead(std::optional<double> seconds);
@@ -82,6 +110,9 @@ public:
     /// @brief The seconds shown across the width.
     /// @return The visible span.
     double visibleSeconds() const { return viewEnd_ - viewStart_; }
+    /// @brief Where the visible part starts.
+    /// @return Seconds from the file's start.
+    double viewStartSeconds() const { return viewStart_; }
     /// @brief The file time under a pixel column.
     /// @param x Column in this component, clamped to it.
     /// @return Seconds.
@@ -119,6 +150,15 @@ public:
 
 private:
     enum class Grab { None, Start, End, Scroll, Marker };
+    struct LongPress : juce::Timer {
+        std::function<void()> fire;
+        void timerCallback() override {
+            stopTimer();
+            fire();
+        }
+    };
+    void showBeatMenu(size_t beat);
+    void updateRetry();
     void setView(double start, double end);
     void requestFine();
     void timerCallback() override;
@@ -142,9 +182,16 @@ private:
     float pinchStartDistance_ = 0.0f;
     double pinchStartSpan_ = 0.0;
     std::vector<Marker> markers_;
+    std::optional<BeatGrid> beats_;
+    std::vector<double> bars_;  // downbeats(*beats_), kept so paint() computes nothing
+    juce::String beatStatus_;
+    bool failed_ = false;
+    juce::TextButton retry_;  // "Analyse again", visible only for a failed file in Edit mode
+    LongPress longPress_;
     std::optional<double> playhead_;
     size_t grabbedMarker_ = 0;
     int pressX_ = 0;
+    double pressViewStart_ = 0.0, pressViewEnd_ = 0.0;  ///< The view at the press: a changed view means a scroll or pinch, not a seek.
     juce::TextButton addMarker_;
     juce::TextButton zoomIn_{"+"}, zoomOut_{juce::String::fromUTF8("\xe2\x88\x92")};
     std::vector<float> lo_, hi_;

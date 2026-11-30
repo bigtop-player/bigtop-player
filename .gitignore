@@ -4,3 +4,4 @@ graphify-out/
 
 # macOS Finder
 .DS_Store
+__pycache__/

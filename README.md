@@ -18,7 +18,10 @@ Licensed under AGPLv3.
 - Live faders, per-sound Fade, Keep, seeking, and Pause for everything at once (in Show mode too, if the show allows it).
 - Each running sound shows its waveform behind the position bar (start to end, or the loop), played part in blue, so you see what is coming.
 - A looping step chooses what happens at its loop point: a cut, a fade out and in, or a crossfade of the end into the start (over its fade-in time, up to 4 s).
-- The step and pad editors show a large waveform: drag the start and end handles to set them by eye, zoom down to one second across.
+- The step and pad editors show a large waveform: drag the start and end handles to set them by eye, zoom down to one second across. While the step plays, tap the waveform to jump there.
+- A beat grid: each file is analysed once in Edit mode, by a separate helper program, and the editor waveform shows its beats and bars (the running rows show the bar lines). Wrong bars are fixed by hand with a right-click: "Bar starts here", "Bars of n beats from here" (3/4 and meter changes), "Clear beats to the next bar" (free time). Turn it off in Settings, General.
+- Snap to beat or bar (Show settings: Off, Beat, Bar) for dropped start and end handles, typed start and end, and seeks in the running rows and the editor waveform; stored points never move.
+- Moving a step's or pad's end point while it plays takes effect at once.
 - Markers with labels on a file's waveform (song structure, cues, notes), shown in the editors and the running rows.
 - Export the markers as an Onyx timecode cuelist (CSV, one cuelist per step with a timecode start), and import markers from a Reaper or Onyx CSV.
 - A CLIP light that comes on only when the output limiter is heard (more than 1 dB), and stays lit until you tap it; a stereo level meter next to it.
@@ -32,7 +35,7 @@ Licensed under AGPLv3.
 - Ontime: GO can start an Ontime cue, and Pause, Resume and Esc can follow; a status light shows whether Ontime answers.
 - MIDI triggers: learn a button on a controller or desk (for example the Behringer Wing over USB) for GO, Fade out, Pause or a pad. Only the exact learned message fires, with the same mode rules as the keys.
 - Deleting a step that is playing asks first; its sound plays on.
-- About (in Settings) names the version, the licence and the project page.
+- About (in Settings) names the version, the licence and the project page, and opens the third-party licences.
 - In German and English: the first start follows the system language, and a language picked in Settings is kept. Every text comes from a language file (`app/lang/`).
 - An event log in `%APPDATA%\Bigtop Player\logs` (opened from Settings) records what happened, without flooding the disk; a crash leaves a report there.
 
@@ -48,7 +51,7 @@ More, in plain words: see the [wiki pages](docs/wiki/Home.md).
 
 ## Download
 
-Get the Windows ZIP from the [Releases page](https://github.com/bigtop-player/bigtop-player/releases), unzip it into any folder and start `Bigtop Player.exe`. There is nothing to install: the exe is a single file. Your shows and settings are not in the ZIP; they stay where you choose them during project setup.
+Get the Windows ZIP from the [Releases page](https://github.com/bigtop-player/bigtop-player/releases), unzip it into any folder and start `Bigtop Player.exe`. There is nothing to install: keep the folder `beat-detection` (beat detection) next to the exe, as in the ZIP. Your shows and settings are not in the ZIP; they stay where you choose them during project setup.
 
 ## Build from source
 
@@ -70,6 +73,8 @@ Build the JUCE-based app including io:
 cmake -B build -DBIGTOP_BUILD_APP=ON
 [...]
 ```
+
+The app build also builds the beat helper `bigtop-analyze` (ONNX Runtime, fetched by CMake) into the folder `beat-detection` next to the app. It needs the Beat This! model, which the build makes itself when it finds Python 3.12 or 3.13 (the first time it installs PyTorch and downloads the checkpoint); see [CONTRIBUTING.md](CONTRIBUTING.md). Without the model the app still builds and says "not available in this build" in Settings. Skip the helper with `-DBIGTOP_BUILD_ANALYZER=OFF`.
 
 Built the core and its tests with ThreadSanitizer (GCC/Clang only; ignored on MSVC):
 ```

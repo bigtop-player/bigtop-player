@@ -25,6 +25,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(BIGTOP_BUILD_IO "Build the JUCE-based io library and its tests" OFF)
 option(BIGTOP_BUILD_APP "Build the JUCE app (forces BIGTOP_BUILD_IO on)" OFF)
+# The beat detection helper bigtop-analyze (analyze/): a separate exe with ONNX Runtime, so the
+# show process never loads it. Built only where cmake/onnxruntime.cmake has a pinned runtime.
+option(BIGTOP_BUILD_ANALYZER "Build the beat detection helper bigtop-analyze and its tests" ON)
 option(BIGTOP_TSAN "Build core and its tests with ThreadSanitizer (GCC/Clang only)" OFF)
 # A compiler cache such as ccache or sccache, run in front of every compile of our targets
 # and the code they build from Catch2 and JUCE. An option rather than CMake's launcher
@@ -68,6 +71,16 @@ enable_testing()
 include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
 
 add_subdirectory(core)
+
+# Before app/, which copies the helper next to the app when it exists.
+if(BIGTOP_BUILD_ANALYZER)
+    include(cmake/onnxruntime.cmake)
+    if(TARGET onnxruntime::onnxruntime)
+        add_subdirectory(analyze)
+    endif()
+else()
+    message(STATUS "BIGTOP_BUILD_ANALYZER is OFF: building without beat detection (bigtop-analyze).")
+endif()
 
 if(BIGTOP_BUILD_IO)
     if(CMAKE_VERSION VERSION_LESS 3.22)

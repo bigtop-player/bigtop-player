@@ -3,7 +3,10 @@
 // screenshot render, with the same assertions.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 #include "AppTestSupport.h"
+#include "MarkerLabels.h"
 #include "UiClock.h"
 
 namespace bigtop::app {
@@ -113,4 +116,48 @@ TEST_CASE("the side panel's border drags to resize it, a double-click resets it,
     AppTestAccess::resetSide(app.main());  // the double-click
     CHECK(editor.getWidth() == before);
 }
+}  // namespace bigtop::app
+
+namespace bigtop::app {
+
+namespace {
+bool anyOverlap(const std::vector<juce::Rectangle<int>>& r) {
+    for (size_t a = 0; a < r.size(); ++a)
+        for (size_t b = a + 1; b < r.size(); ++b)
+            if (!r[a].isEmpty() && !r[b].isEmpty() && r[a].intersects(r[b])) return true;
+    return false;
+}
+// 21 markers 0.5 s apart on a 10 s view 1000 px wide.
+const std::vector<int> kXs = [] {
+    std::vector<int> v;
+    for (int i = 0; i < 21; ++i) v.push_back(i * 50);
+    return v;
+}();
+const std::vector<juce::String> kTexts(21, juce::String("Chorus verse"));
+}  // namespace
+
+TEST_CASE("app: editor marker labels 0.5 s apart do not overlap") {
+    const auto placed = placeMarkerLabels(kXs, kTexts, juce::FontOptions(13.0f), 6, 2, 100, 18);
+    REQUIRE_FALSE(anyOverlap(placed));
+    REQUIRE_FALSE(placed[0].isEmpty());
+    REQUIRE(placed[0].getY() != placed[1].getY());
+}
+
+TEST_CASE("app: running row marker labels 0.5 s apart do not overlap, crowded ones are left out") {
+    const auto placed = placeMarkerLabels(kXs, kTexts, juce::FontOptions(11.0f), 3, 1, 0, 13);
+    REQUIRE_FALSE(anyOverlap(placed));
+    REQUIRE_FALSE(placed[0].isEmpty());
+    REQUIRE(std::count_if(placed.begin(), placed.end(), [](const auto& r) { return r.isEmpty(); }) > 0);
+}
+
+TEST_CASE("app: with one row a label that would overlap is left out") {
+    const std::vector<juce::Rectangle<int>> labels{{0, 0, 60, 14}, {30, 0, 60, 14}, {70, 0, 60, 14}};
+    REQUIRE(markerLabelRows(labels, 1) == std::vector<int>{0, -1, 0});
+}
+
+TEST_CASE("app: marker labels in unsorted order (a dragged marker passed its neighbour) do not overlap") {
+    const std::vector<juce::Rectangle<int>> labels{{100, 0, 60, 14}, {0, 0, 60, 14}, {50, 0, 60, 14}};
+    REQUIRE(markerLabelRows(labels, 2) == std::vector<int>{0, 0, 1});
+}
+
 }  // namespace bigtop::app

@@ -27,9 +27,17 @@ struct Scroller : juce::Viewport {
     std::function<int()> height_;
 };
 
-// Language, ffmpeg, the logs folder and About.
+// Language, ffmpeg, beat detection, the logs folder and About.
 struct General : juce::Component {
     explicit General(ShowSession& s) : language(s.appSettings()), ffmpeg(s) {
+        // A build without the helper or its model says so instead of offering a switch that does nothing.
+        beats.setButtonText(tr("Beat detection"));
+        beats.setToggleState(s.appSettings().beatDetection(), juce::dontSendNotification);
+        beats.onClick = [this, &s] { s.setBeatDetection(beats.getToggleState()); };
+        noBeats.setText(tr("Beat detection not available in this build"), juce::dontSendNotification);
+        noBeats.setColour(juce::Label::textColourId, juce::Colours::grey);
+        if (s.beatsAvailable()) addAndMakeVisible(beats);
+        else addAndMakeVisible(noBeats);
         // The folder of the event log and crash reports, to hand them on after a problem.
         logs.setEnabled(io::eventLog() != nullptr);
         logs.onClick = [] {
@@ -37,16 +45,22 @@ struct General : juce::Component {
         };
         for (auto* c : std::initializer_list<juce::Component*>{&language, &ffmpeg, &logs, &about}) addAndMakeVisible(c);
     }
-    static int height() { return LanguageRow::kHeight + FfmpegRow::kHeight + 48 + AboutPanel::kHeight; }
+    static constexpr int kBeatsHeight = 48;
+    static int height() { return LanguageRow::kHeight + FfmpegRow::kHeight + kBeatsHeight + 48 + AboutPanel::kHeight; }
     void resized() override {
         auto r = getLocalBounds();
         language.setBounds(r.removeFromTop(LanguageRow::kHeight));
         ffmpeg.setBounds(r.removeFromTop(FfmpegRow::kHeight));
+        const auto row = r.removeFromTop(kBeatsHeight).reduced(8, 6);
+        beats.setBounds(row.withWidth(300));
+        noBeats.setBounds(row);
         logs.setBounds(r.removeFromTop(48).reduced(8, 6).withWidth(200));
         about.setBounds(r.removeFromTop(AboutPanel::kHeight));
     }
     LanguageRow language;
     FfmpegRow ffmpeg;
+    juce::ToggleButton beats;
+    juce::Label noBeats;
     juce::TextButton logs{tr("Open logs folder")};
     AboutPanel about;
 };

@@ -81,6 +81,14 @@ public:
     /// @param px Pixels, or 0 for the default.
     void setSidePanelWidth(int px);
 
+    /// @brief Whether new audio files get their beats found by the helper (a choice of this computer).
+    /// @return True when on, also when never set.
+    bool beatDetection() const;
+
+    /// @brief Remembers the beat detection choice; leaves the other settings alone.
+    /// @param on True to find beats in new audio files.
+    void setBeatDetection(bool on);
+
     /// @brief The learned MIDI triggers (they belong to this computer's controllers, not to a show).
     /// @return The map; empty when none was learned.
     MidiMap midiMap() const;

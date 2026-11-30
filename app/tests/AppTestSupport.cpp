@@ -126,11 +126,12 @@ Show threeSoundSteps() {
     return show;
 }
 
-TestApp::TestApp(const Show& show, int width, int height, double soundSeconds) {
+TestApp::TestApp(const Show& show, int width, int height, double soundSeconds, ShowSession::Offline::Analyse analyse) {
     const auto folder = writeShow(temp_, show, soundSeconds);
     settings_ = std::make_unique<io::AppSettings>(temp_.dir.getChildFile("settings.xml"));
     // Invented adapters from the documentation ranges (RFC 5737), as the screenshot mode uses.
     offline_.savedTime = "20:00:00";
+    offline_.analyse = std::move(analyse);
     offline_.gainReductionDb = [this] { return gainReductionDb_; };
     offline_.outputPeaks = [this] { return outputPeaks_; };
     offline_.keepAwake = [this](bool on) { keepAwakeCalls_.push_back(on); };

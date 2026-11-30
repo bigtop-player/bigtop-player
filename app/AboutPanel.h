@@ -7,7 +7,7 @@
 
 namespace bigtop::app {
 
-/// @brief The About lines; the project link opens in the browser.
+/// @brief The About lines; the project link opens in the browser and a button opens the third-party licences.
 /// @note Message thread.
 class AboutPanel : public juce::Component {
 public:
@@ -27,6 +27,7 @@ public:
 private:
     juce::Label lines_;
     juce::HyperlinkButton link_;
+    juce::TextButton licences_;  ///< @brief Opens THIRD-PARTY-NOTICES.txt from the app's folder.
 };
 
 }  // namespace bigtop::app

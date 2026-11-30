@@ -7,11 +7,14 @@
 #include <memory>
 #include <utility>
 
+#include "bigtop/BeatGrid.h"
 #include "bigtop/Gain.h"
 #include "bigtop/ShowEdits.h"
 #include "Language.h"
 #include "bigtop/MarkerExport.h"
 #include "bigtop/io/EventLog.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
 
 namespace bigtop::app {
 
@@ -54,6 +57,14 @@ public:
     bool send(const juce::String&, const uint8_t*, int) override { return true; }
 };
 
+// Frames in a show FLAC, from its header; 0 when it cannot be read. Import thread.
+int64_t flacFrames(const juce::File& file) {
+    juce::AudioFormatManager formats;
+    formats.registerFormat(new juce::FlacAudioFormat(), true);
+    const std::unique_ptr<juce::AudioFormatReader> r(formats.createReaderFor(file));
+    return r != nullptr ? r->lengthInSamples : 0;
+}
+
 }  // namespace
 
 std::vector<io::NetAdapter> ShowSession::adapters() const { return fakeAdapters_ ? *fakeAdapters_ : io::listAdapters(); }
@@ -69,6 +80,29 @@ ShowSession::ShowSession(io::AppSettings& settings, juce::AudioDeviceManager& de
         fakeCheckFiles_ = offline->checkFiles;
         fakeMidiDevices_ = offline->midiDevices;
     }
+    // The helper runs in its own process; this side only starts it and waits (BeatAnalysis.h).
+    Offline::Analyse analyse;
+    if (offline != nullptr) {
+        analyse = offline->analyse;
+        beatsAvailable_ = static_cast<bool>(analyse);
+    } else {
+        const auto helper = io::findAnalyzer();
+        beatsAvailable_ = io::analyzerAvailable(helper);
+        analyse = [helper](const juce::File& flac, const std::atomic<bool>& cancel) { return io::analyseFile(helper, flac, cancel); };
+    }
+    if (beatsAvailable_)
+        beats_ = std::make_unique<BeatQueue>(
+            [paths = beatPaths_, analyse](FileId id, const std::atomic<bool>& cancel) {
+                juce::File flac;
+                {
+                    const std::lock_guard<std::mutex> lock(paths->mutex);
+                    const auto it = paths->files.find(id);
+                    if (it == paths->files.end()) return io::AnalysisResult{false, {}, "no such file"};
+                    flac = it->second;
+                }
+                return analyse(flac, cancel);
+            },
+            [this](FileId id, const io::AnalysisResult& result) { beatsAnalysed(id, result); });
     midiMap_ = settings_.midiMap();
     if (offline == nullptr) midiInputs_ = std::make_unique<io::MidiInputs>([this](const io::MidiBinding& b) { midiPressed(b); });
     ontime_ = std::make_unique<io::OntimeClient>(offline == nullptr ? io::makeHttpGet()
@@ -127,6 +161,7 @@ std::unique_ptr<juce::XmlElement> ShowSession::stateXml() const {
 }
 
 ShowSession::~ShowSession() {
+    beats_.reset();   // kills a running helper and joins its thread, within a second
     sender_.reset();  // its thread reads the engine
     // Joined before anything goes: a running conversion finishes (an import is
     // never left half written under its real name anyway, see Importer.h).
@@ -193,6 +228,11 @@ bool ShowSession::open(const juce::File& dir, std::string& error, std::vector<ju
     importCancel_->store(true);  // likewise its imports: the file stays unfinished (Retry) in the old show
     importCancel_ = std::make_shared<std::atomic<bool>>(false);
     peaks_.clear();
+    if (beats_ != nullptr) beats_->clear();  // the old show's analysis stops; its results are dropped
+    {
+        const std::lock_guard<std::mutex> lock(beatPaths_->mutex);
+        beatPaths_->files.clear();
+    }
     saveOk_ = true;
     saveText_.clear();
     settings_.setLastShow(dir);
@@ -207,8 +247,12 @@ bool ShowSession::open(const juce::File& dir, std::string& error, std::vector<ju
                 dir.getChildFile(juce::String::fromUTF8(entry.path.c_str())), {});
     }
     // Files being rebuilt get theirs when the conversion is done (converted()).
+    updateBeatQueue();  // before queueing: the show's mode came from state.json, and it may not be Edit
     for (const auto& f : controller_->show().files)
-        if (!importing_.contains(f.id)) readPeaksOf(f);
+        if (!importing_.contains(f.id)) {
+            readPeaksOf(f);
+            queueBeats(f);
+        }
     io::logEvent("Show opened: " + dir.getFullPathName());
     return true;
 }
@@ -331,6 +375,7 @@ bool ShowSession::setMode(ShowMode mode) {
         return false;
     }
     mode_ = mode;
+    updateBeatQueue();  // leaving Edit stops the helper before the new mode is in force
     stateChanged();
     // Drops hashed while drops were not allowed: added now, in drop order.
     if (bigtop::app::allowed(mode_, Action::DropFiles))
@@ -506,12 +551,16 @@ void ShowSession::padHashed(const juce::File& file, const std::string& hash, int
 
 void ShowSession::convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs,
                           bool replaceTarget) {
+    // The old audio's analysis must neither read the file being replaced nor land on the new audio;
+    // converted() queues it again.
+    if (beats_ != nullptr) beats_->forget(file);
     if (importing_.empty()) importsTotal_ = 0;  // a new batch
     ++importsTotal_;
     importing_.insert(file);
     importErrors_.erase(file);
     const auto showDir = folder_->dir();
-    importPool_.addJob([this, source, file, target, showDir, keepAs, replaceTarget, token = std::weak_ptr<int>(importToken_),
+    const int64_t oldFrames = provider_->fileLengthFrames(file);  // the length its beats were found in
+    importPool_.addJob([this, source, file, target, showDir, keepAs, replaceTarget, oldFrames, token = std::weak_ptr<int>(importToken_),
                         options = io::ImportOptions{settings_.ffmpegPath(), importCancel_.get()}, cancel = importCancel_] {  // cancel keeps the flag alive
         if (replaceTarget && target.exists() && !target.deleteFile()) {
             const io::ImportResult inUse{false, (tr("The old file is in use: ") + target.getFullPathName()).toStdString()};
@@ -529,8 +578,9 @@ void ShowSession::convert(const juce::File& source, FileId file, const juce::Fil
                 if (token.lock() != nullptr && importing_.count(file) != 0) importProgress_[file] = p;
             });
         }, options);
-        juce::MessageManager::callAsync([this, file, result, token] {
-            if (token.lock() != nullptr) converted(file, result);
+        const int64_t newFrames = result.ok ? flacFrames(target) : 0;
+        juce::MessageManager::callAsync([this, file, result, oldFrames, newFrames, token] {
+            if (token.lock() != nullptr) converted(file, result, oldFrames, newFrames);
         });
     });
 }
@@ -540,7 +590,7 @@ void ShowSession::keepOnly(const juce::File& source, const std::string& keepAs) 
     importPool_.addJob([source, showDir = folder_->dir(), keepAs] { io::keepOriginal(source, showDir, keepAs); });
 }
 
-void ShowSession::converted(FileId file, const io::ImportResult& result) {
+void ShowSession::converted(FileId file, const io::ImportResult& result, int64_t oldFrames, int64_t newFrames) {
     importing_.erase(file);
     importProgress_.erase(file);
     fileSizes_.erase(file);  // a new conversion is a new baseline
@@ -551,9 +601,122 @@ void ShowSession::converted(FileId file, const io::ImportResult& result) {
     }
     // Only now can the provider load the head, which makes the step playable.
     provider_->setShow(controller_->show());
+    const auto findFile = [this, file] {
+        const auto& files = controller_->show().files;
+        return std::find_if(files.begin(), files.end(), [file](const AudioFile& f) { return f.id == file; });
+    };
+    auto entry = findFile();
+    if (!result.ok || entry == controller_->show().files.end()) return;
+    // Beats belong to the audio they were found in. The same original converts to the same length,
+    // so an unknown old length (no head loaded) keeps them; only a real change drops them.
+    if (entry->beats && oldFrames > 0 && newFrames != oldFrames) {
+        const bool handEdits = !entry->beats->handBars.empty();
+        Show edited = controller_->show();
+        for (auto& f : edited.files)
+            if (f.id == file) f.beats.reset();
+        commit(std::move(edited));
+        if (handEdits) flash(tr("Beats analysed again: bar changes were dropped"));
+        entry = findFile();
+    }
+    readPeaksOf(*entry);
+    queueBeats(*entry);
+}
+
+void ShowSession::queueBeats(const AudioFile& file) {
+    if (beats_ == nullptr || file.beats) return;
+    {
+        const std::lock_guard<std::mutex> lock(beatPaths_->mutex);
+        beatPaths_->files[file.id] = folder_->dir().getChildFile(juce::String::fromUTF8(file.path.c_str()));
+    }
+    beats_->enqueue(file.id);  // runs only while updateBeatQueue() lets it
+}
+
+void ShowSession::updateBeatQueue() {
+    if (beats_ != nullptr) beats_->setActive(isOpen() && mode_ == ShowMode::Edit && settings_.beatDetection());
+}
+
+void ShowSession::setBeatDetection(bool on) {
+    settings_.setBeatDetection(on);
+    updateBeatQueue();
+}
+
+BeatState ShowSession::beatState(FileId file) const {
+    if (!beatsAvailable_) return BeatState::Unavailable;
+    if (!settings_.beatDetection()) return BeatState::Off;
+    if (isOpen())
+        for (const auto& f : controller_->show().files)
+            if (f.id == file && f.beats) return f.beats->beats.empty() ? BeatState::NoneFound : BeatState::Done;
+    return beats_->state(file);
+}
+
+const BeatGrid* ShowSession::beatGrid(FileId file) const {
+    if (!isOpen() || !settings_.beatDetection()) return nullptr;
+    for (const auto& f : controller_->show().files)
+        if (f.id == file) return f.beats ? &*f.beats : nullptr;
+    return nullptr;
+}
+
+double ShowSession::snapTime(FileId file, double seconds) const {
+    if (!isOpen()) return seconds;
+    return snapped(beatGrid(file), seconds, controller_->show().settings.snap);
+}
+
+bool ShowSession::applyBeatEdit(FileId file, const BeatEditRequest& request) {
+    if (request.kind == BeatEditRequest::AnalyseAgain && isOpen() && mode_ == ShowMode::Edit && beats_ != nullptr) {
+        // A failed file has no grid to drop (and so nothing to commit): it only runs again.
+        const auto& files = controller_->show().files;
+        const auto it = std::find_if(files.begin(), files.end(), [file](const AudioFile& f) { return f.id == file; });
+        if (it != files.end() && !it->beats) {
+            beats_->forget(file);
+            queueBeats(*it);
+            return true;
+        }
+    }
+    const bool done = edit(Action::EditStructure, [&](Show& show) {
+        for (auto& f : show.files) {
+            if (f.id != file || !f.beats) continue;
+            switch (request.kind) {
+                case BeatEditRequest::BarStartsHere: barStartsHere(*f.beats, request.beat); break;
+                case BeatEditRequest::BarsOfN: barsOfN(*f.beats, request.beat, request.n); break;
+                case BeatEditRequest::ClearToNextBar: clearBeats(*f.beats, request.beat); break;
+                case BeatEditRequest::UndoBarChanges: resetHandEdits(*f.beats); break;
+                case BeatEditRequest::AnalyseAgain: f.beats.reset(); break;
+            }
+            return true;
+        }
+        return false;
+    });
+    if (done && request.kind == BeatEditRequest::AnalyseAgain && beats_ != nullptr) {
+        beats_->forget(file);  // a failure of the first run must not keep the second away
+        for (const auto& f : controller_->show().files)
+            if (f.id == file) queueBeats(f);
+    }
+    return done;
+}
+
+void ShowSession::beatsAnalysed(FileId file, const io::AnalysisResult& result) {
+    if (!isOpen()) return;
     const auto& files = controller_->show().files;
     const auto entry = std::find_if(files.begin(), files.end(), [file](const AudioFile& f) { return f.id == file; });
-    if (result.ok && entry != files.end()) readPeaksOf(*entry);
+    if (entry == files.end()) return;  // the file left the show meanwhile
+    if (!result.ok) {
+        const auto who = fileUser(file);
+        io::logEvent("Beat analysis failed: " + (who.isNotEmpty() ? who : juce::String::fromUTF8(entry->path.c_str())) + ": " +
+                     juce::String::fromUTF8(result.error.c_str()));
+        return;
+    }
+    if (entry->beats) return;  // a grid arrived another way meanwhile: it wins
+    if (mode_ != ShowMode::Edit) {
+        // Posted just before Edit mode ended: no show edit outside Edit mode, so it runs again there.
+        queueBeats(*entry);
+        return;
+    }
+    // Through commit like any edit: updateShow posts nothing to the engine for a file's data, so a
+    // sound playing this file is untouched.
+    Show edited = controller_->show();
+    for (auto& f : edited.files)
+        if (f.id == file) f.beats = BeatGrid{result.beats.beats, result.beats.downbeats, {}};
+    commit(std::move(edited));
 }
 
 void ShowSession::readPeaksOf(const AudioFile& file) {

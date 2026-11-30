@@ -120,3 +120,14 @@ TEST_CASE("The language pick is stored, empty while never picked") {
     CHECK(bigtop::io::AppSettings(file).language() == "de");
     file.deleteFile();
 }
+
+TEST_CASE("Beat detection is on unless it was switched off") {
+    const auto file = juce::File::createTempFile("bigtop-settings.xml");
+    AppSettings s(file);
+    CHECK(s.beatDetection());
+    s.setBeatDetection(false);
+    CHECK_FALSE(AppSettings(file).beatDetection());
+    s.setBeatDetection(true);
+    CHECK(AppSettings(file).beatDetection());
+    file.deleteFile();
+}

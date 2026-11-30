@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #include "TestSources.h"
 
@@ -130,4 +131,109 @@ TEST_CASE("A seam longer than half the loop is shortened to half of it") {
     auto out = render(e, 120);
     CHECK(out[49] == 1.0f);   // the seam begins at 50, not before the pass even started
     CHECK(out[99] < 0.1f);
+}
+
+// A looping sound whose end point moves before the playhead, with no free voice for the wrap
+// crossfade: it must end through the end ramp (no click), never sit past its end.
+TEST_CASE("A new end point before a looping voice's playhead ends it by the ramp when no slot is free") {
+    Engine e(1000); ConstSource src(10000);
+    auto loopCmd = startCmd(1, src); loopCmd.start.loop = true; loopCmd.start.endFrame = 5000; e.post(loopCmd);
+    for (VoiceKey k = 2; k <= kMaxVoices; ++k) { e.post(startCmd(k, src)); render(e, 64); }
+    render(e, 1000);
+    REQUIRE(e.snapshot().numVoices == kMaxVoices);
+    std::vector<float> out = render(e, 1);
+    e.post(EndPointCommand{1, 500});  // the playhead is near 2000
+    const auto after = render(e, 40);
+    out.insert(out.end(), after.begin(), after.end());
+    const auto snap = e.snapshot();
+    CHECK(snap.numVoices == kMaxVoices - 1);
+    for (int i = 0; i < snap.numVoices; ++i) CHECK(snap.voices[i].key != 1);
+    float step = 0.0f;
+    for (size_t i = 1; i < out.size(); ++i) step = std::max(step, std::abs(out[i] - out[i - 1]));
+    CHECK(step <= 1.1f * 1.5708f / 10.0f);  // one voice of DC 1.0 ramped over the 10-frame declick
+}
+
+TEST_CASE("A new end point reaches a voice still in its start delay") {
+    Engine e(1000); ConstSource src(5000);
+    auto c = startCmd(1, src); c.start.delayFrames = 500; e.post(c);
+    render(e, 64);
+    e.post(EndPointCommand{1, 1000});
+    render(e, 1400);  // 500 delay + 1000 played = 1500 in all
+    CHECK(e.snapshot().numVoices == 1);
+    render(e, 140);
+    CHECK(e.snapshot().numVoices == 0);
+}
+
+TEST_CASE("A new end point reaches a paused voice and is played to after resume") {
+    Engine e(1000); ConstSource src(5000);
+    e.post(startCmd(1, src));
+    render(e, 100);
+    e.post(PauseCommand{true});
+    render(e, 2000);  // well past the pause fade: frozen
+    e.post(EndPointCommand{1, 1000});
+    e.post(PauseCommand{false});
+    render(e, 600);
+    CHECK(e.snapshot().numVoices == 1);  // still short of 1000
+    render(e, 1000);
+    CHECK(e.snapshot().numVoices == 0);
+}
+
+namespace {
+float largestStep(const std::vector<float>& v) {
+    float m = 0.0f;
+    for (size_t i = 1; i < v.size(); ++i) m = std::max(m, std::abs(v[i] - v[i - 1]));
+    return m;
+}
+}  // namespace
+
+// A fade-out-and-in dip already under way comes back up when the end moves away, as when Loop is edited.
+TEST_CASE("Moving the end later during a FadeOutIn dip brings the sound back up") {
+    Engine e(1000); ConstSource src(10000);
+    auto c = startCmd(1, src); c.start.loop = true; c.start.endFrame = 2000;
+    c.start.loopSeam = LoopSeam::FadeOutIn; c.start.seamFrames = 200; e.post(c);
+    render(e, 1900);  // the dip runs 1800..2000
+    e.post(EndPointCommand{1, 4000});
+    const auto out = render(e, 300);
+    CHECK(*std::min_element(out.begin() + 20, out.end()) > 0.9f);
+}
+
+// A new end that puts the playhead inside a Crossfade seam must not start the crossfade half way.
+TEST_CASE("Moving the end into a Crossfade seam does not click") {
+    Engine e(1000); ConstSource src(10000);
+    auto c = startCmd(1, src); c.start.loop = true; c.start.endFrame = 5000;
+    c.start.loopSeam = LoopSeam::Crossfade; c.start.seamFrames = 1000; e.post(c);
+    std::vector<float> out = render(e, 2000);
+    out.erase(out.begin(), out.end() - 1);
+    e.post(EndPointCommand{1, 2300});
+    const auto after = render(e, 600);
+    out.insert(out.end(), after.begin(), after.end());
+    CHECK(largestStep(out) <= 1.1f * 1.5708f / 10.0f);  // the seek's 10-frame crossfade, not a jump
+}
+
+// The wrap by seek must leave the configured seam alone: the next pass crosses over its full length.
+TEST_CASE("A Crossfade seam keeps its configured length after the end moved into it") {
+    Engine e(1000); RampSource src(10000);
+    auto c = startCmd(1, src); c.start.loop = true; c.start.endFrame = 5000;
+    c.start.loopSeam = LoopSeam::Crossfade; c.start.seamFrames = 1000; e.post(c);
+    render(e, 2000);
+    e.post(EndPointCommand{1, 2300});
+    const auto out = render(e, 3400);  // index k = position k on the first pass; 2300 + m = position 1000 + m after the wrap
+    CHECK(out[1000] == Approx(1000.0f));              // before the first seam
+    CHECK(out[2300 + 250] == Approx(1250.0f));        // second pass, before its seam (starts at 1300)
+    const float t = 0.5f * 3.14159265f / 2.0f;        // half way through the seam: position 1800, head at 500
+    CHECK(out[2300 + 800] == Approx(1800.0f * std::cos(t) + 500.0f * std::sin(t)).margin(1.0));
+}
+
+// The end moved away while its ramp runs: the sound comes back up over the declick and plays on.
+TEST_CASE("Moving the end away during the end ramp keeps the sound playing without a click") {
+    Engine e(1000); ConstSource src(10000);
+    auto c = startCmd(1, src); c.start.endFrame = 2000; e.post(c);
+    std::vector<float> out = render(e, 1995);  // the ramp began at 1990
+    out.erase(out.begin(), out.end() - 1);
+    e.post(EndPointCommand{1, 5000});
+    const auto after = render(e, 200);
+    out.insert(out.end(), after.begin(), after.end());
+    CHECK(e.snapshot().numVoices == 1);
+    CHECK(out.back() == 1.0f);
+    CHECK(largestStep(out) <= 1.1f * 1.5708f / 10.0f);
 }

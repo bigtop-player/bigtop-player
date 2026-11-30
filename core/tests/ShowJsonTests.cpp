@@ -182,3 +182,26 @@ TEST_CASE("A loop's seam survives a JSON round trip; a show without it loads as 
     show.steps[0].sound->loopSeam = LoopSeam::Cut;
     CHECK(toJson(show).find("loopSeam") == std::string::npos);  // nothing written for the default
 }
+
+TEST_CASE("A beat grid and the snap setting survive a JSON round trip; older shows load without") {
+    Show show;
+    show.files = {{1, "audio/a.flac", 0.0}, {2, "audio/b.flac", 0.0}};
+    show.files[0].beats = BeatGrid{{1.0, 1.5, 2.0, 2.5}, {1.0, 2.0}, {{2.0, 3}}};
+    show.settings.snap = Snap::Bar;
+    const auto text = toJson(show);
+    CHECK(fromJson(text) == show);
+    CHECK(text.find("\"snap\": \"bar\"") != std::string::npos);
+    const auto old = fromJson(R"({"formatVersion":1,"files":[{"id":1,"path":"audio/a.flac"}]})");
+    CHECK_FALSE(old.files[0].beats.has_value());
+    CHECK(old.settings.snap == Snap::Off);
+}
+
+TEST_CASE("A bad beats field is dropped and the show still loads") {
+    for (const char* beats : {R"({"b":[2.0,1.0],"d":[]})", R"({"b":[-1.0],"d":[]})", R"({"b":[1.0],"d":[],"h":[[1.0,9]]})",
+                              R"({"b":[1.0],"d":[],"h":[[1.0,1]]})", R"({"b":"x","d":[]})", R"({"b":[1.0]})", "[1]"}) {
+        const std::string text = std::string(R"({"formatVersion":1,"files":[{"id":1,"path":"audio/a.flac","beats":)") + beats + "}]}";
+        const auto show = fromJson(text);
+        REQUIRE(show.files.size() == 1);
+        CHECK_FALSE(show.files[0].beats.has_value());
+    }
+}

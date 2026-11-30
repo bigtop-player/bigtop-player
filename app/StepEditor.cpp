@@ -560,6 +560,10 @@ void StepEditor::rebuild(const juce::String& sig) {
         wave.setBounds(0, y_, width, WaveformEditor::kHeight);
         wave.setEditable(structure);
         const FileId waveFile = st.sound->file;
+        wave.onSeek = [this, waveFile](double seconds) {
+            // The same call as the running row's bar, so the declick is the same; snapped like it.
+            if (!session_.controller().seek(id_, session_.snapTime(waveFile, seconds))) session_.flash(tr("Engine busy, press again"));
+        };
         wave.readFine = [this, waveFile](int64_t a, int64_t b, int points, std::shared_ptr<std::atomic<bool>> cancel,
                                          std::function<void(io::Peaks)> done) {
             session_.readPeaksRange(waveFile, a, b, points, std::move(cancel), std::move(done));
@@ -572,7 +576,13 @@ void StepEditor::rebuild(const juce::String& sig) {
             wave.setRange(s->sound->startSeconds, s->sound->endSeconds);
             for (const auto& f : session_.controller().show().files)
                 if (f.id == waveFile) wave.setMarkers(f.markers);
+            const auto beatState = session_.beatState(waveFile);
+            wave.setBeats(session_.beatGrid(waveFile), beatStatusText(beatState), beatState == BeatState::Failed);
         });
+        wave.onBeatEdit = [this, waveFile](BeatEditRequest r) {
+            session_.applyBeatEdit(waveFile, r);
+            pullAll(true);
+        };
         wave.onAddMarker = [this](double at) {
             editFile([&](AudioFile& f, double length) {
                 addMarker(f, at, fill(tr("Marker %1"), {juce::String(static_cast<int>(f.markers.size()) + 1)}).toStdString(), length);
@@ -622,6 +632,9 @@ void StepEditor::rebuild(const juce::String& sig) {
                 s.endSeconds = v;  // empty = play to the end of the file
                 return nullptr;
             });
+        // Typing and dragging both end in onCommit: snap there, so the stored value is the snapped one.
+        for (NumberField* field : {&startField, &endField})
+            field->onCommit = [this, waveFile, commit = field->onCommit](double v) { commit(session_.snapTime(waveFile, v)); };
         wave.onStartDragged = [&startField](double v) {
             if (startField.onCommit) startField.onCommit(v);
         };

@@ -123,12 +123,22 @@ PadEditor::PadEditor(ShowSession& session)
         refresh();
     };
 
+    // Typing and dragging both end in onCommit: snap there, so the stored value is the snapped one.
+    for (NumberField* field : {&start_, &end_})
+        field->onCommit = [this, commit = field->onCommit](double v) {
+            const Pad* p = pad();
+            commit(p != nullptr && p->file ? session_.snapTime(*p->file, v) : v);
+        };
     // A dragged handle goes through the fields' own commit: the same checks and refusals as typing.
     wave_.onStartDragged = [this](double v) {
         if (start_.onCommit) start_.onCommit(v);
     };
     wave_.onEndDragged = [this](double v) {
         if (end_.onCommit) end_.onCommit(v);
+    };
+    wave_.onBeatEdit = [this](BeatEditRequest r) {
+        if (const Pad* p = pad(); p != nullptr && p->file) session_.applyBeatEdit(*p->file, r);
+        refresh();
     };
     wave_.readFine = [this](int64_t a, int64_t b, int points, std::shared_ptr<std::atomic<bool>> cancel,
                             std::function<void(io::Peaks)> done) {
@@ -278,6 +288,8 @@ void PadEditor::refresh() {
         const auto frames = session_.sources().fileLengthFrames(*p->file);
         wave_.setFile(session_.peaks(*p->file), static_cast<double>(std::max<int64_t>(frames, 0)) / 48000.0);
         wave_.setRange(p->startSeconds, p->endSeconds);
+        const auto beatState = session_.beatState(*p->file);
+        wave_.setBeats(session_.beatGrid(*p->file), beatStatusText(beatState), beatState == BeatState::Failed);
     }
     if (!start_.isEditing()) start_.setValue(p->startSeconds);
     if (!end_.isEditing()) {

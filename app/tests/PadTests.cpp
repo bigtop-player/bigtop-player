@@ -560,4 +560,37 @@ TEST_CASE("A pad's countdown and progress line follow its start and end") {
     CHECK(whole.progress == 0.5f);
 }
 
+
+TEST_CASE("app: the pad editor's waveform has the same beat menu") {
+    ManualClock clock;
+    Show show = padShow();
+    show.files.back().beats = BeatGrid{{1, 2, 3, 4, 5, 6, 7, 8}, {1.0, 5.0}, {}};
+    TestApp app(show);
+    app.waitHeads();
+    auto& editor = openPadEditor(app, 0);
+    auto& w = AppTestAccess::padWaveform(editor);
+    REQUIRE(w.onBeatEdit != nullptr);
+    w.chooseBeatEdit({BeatEditRequest::BarsOfN, 3, 3});
+    BeatGrid expected = *show.files.back().beats;
+    barsOfN(expected, 3, 3);
+    REQUIRE(app.session().beatGrid(kPadFile) != nullptr);
+    CHECK(downbeats(*app.session().beatGrid(kPadFile)) == downbeats(expected));
+}
+
+TEST_CASE("app: a typed pad start and end snap to the beat while snap is Beat") {
+    Show show = padShow();
+    BeatGrid grid;
+    for (int i = 0; i < 16; ++i) grid.beats.push_back(0.5 * i);
+    grid.modelDownbeats = {0.0};
+    show.files.back().beats = grid;
+    show.settings.snap = Snap::Beat;
+    TestApp app(show);
+    auto& editor = openPadEditor(app, 0);
+    AppTestAccess::padStart(editor).onCommit(1.12);
+    CHECK(pad(app, 0).startSeconds == Catch::Approx(1.0));
+    AppTestAccess::padEnd(editor).onCommit(3.3);
+    REQUIRE(pad(app, 0).endSeconds);
+    CHECK(*pad(app, 0).endSeconds == Catch::Approx(3.5));
+}
+
 }  // namespace bigtop::app

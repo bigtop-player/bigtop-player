@@ -76,6 +76,11 @@ TEST_CASE("finger index comes from PointerOverride") {
     REQUIRE(pointerIndex(e) == 0);
 }
 
+// About's "Third-party licences" opens the file next to the exe, so every build puts it there.
+TEST_CASE("the built app has the third-party licences next to it") {
+    CHECK(juce::File(BIGTOP_APP_DIR).getChildFile("THIRD-PARTY-NOTICES.txt").existsAsFile());
+}
+
 TEST_CASE("About names the build's version, the licence and the project page") {
     bigtop::app::AboutPanel about;
     const auto text = about.text();

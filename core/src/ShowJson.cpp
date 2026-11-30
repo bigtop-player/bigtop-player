@@ -138,6 +138,55 @@ Timecode parseTimecode(const std::string& s, const std::string& where) {
     return {parts[0], parts[1], parts[2], parts[3]};
 }
 
+const char* snapName(Snap s) {
+    switch (s) {
+        case Snap::Off: return "off";
+        case Snap::Beat: return "beat";
+        case Snap::Bar: return "bar";
+    }
+    return "off";
+}
+
+json timesJson(const std::vector<double>& v) {
+    json a = json::array();
+    for (double t : v) a.push_back(t);
+    return a;
+}
+
+// Reads a list of ascending, finite, non-negative times; false for anything else.
+bool timesFrom(const json* v, std::vector<double>& out) {
+    if (!v || !v->is_array()) return false;
+    double last = -1.0;
+    for (const json& t : *v) {
+        if (!t.is_number()) return false;
+        const double d = t.get<double>();
+        if (!std::isfinite(d) || d < 0.0 || d <= last) return false;
+        out.push_back(d);
+        last = d;
+    }
+    return true;
+}
+
+// A bad "beats" field must not make the whole show unloadable (the grid can be made again
+// from the audio), so any problem gives nullopt and the file loads without a grid.
+std::optional<BeatGrid> beatGridFrom(const json* j) {
+    if (!j || !j->is_object()) return std::nullopt;
+    BeatGrid g;
+    if (!timesFrom(find(*j, "b"), g.beats)) return std::nullopt;
+    if (!timesFrom(find(*j, "d"), g.modelDownbeats)) return std::nullopt;
+    if (const json* h = find(*j, "h")) {
+        if (!h->is_array()) return std::nullopt;
+        for (const json& e : *h) {
+            if (!e.is_array() || e.size() != 2 || !e[0].is_number() || !e[1].is_number_integer()) return std::nullopt;
+            const double at = e[0].get<double>();
+            const int64_t n = e[1].get<int64_t>();
+            if (!std::isfinite(at) || at < 0.0 || n < 2 || n > 7) return std::nullopt;
+            g.handBars.push_back({at, static_cast<int>(n)});
+        }
+    }
+    return g;
+}
+
 json toJsonValue(const Sound& s) {
     json j{{"file", s.file}, {"levelDb", s.levelDb}, {"fadeInSeconds", s.fadeInSeconds},
            {"startSeconds", s.startSeconds}, {"loop", s.loop},
@@ -261,6 +310,8 @@ Show parse(const json& root) {
         if (s.padRows < kMinPadRows || s.padRows > kMaxPadRows) fail("settings.padRows", "must be 1..6");
         if (s.padCols < kMinPadCols || s.padCols > kMaxPadCols) fail("settings.padCols", "must be 1..6");
         if (s.padRows * s.padCols > kMaxPads) fail("settings", "padRows * padCols must not exceed 24");
+        const std::string snap = getStr(*st, "snap", "settings");
+        s.snap = snap == "beat" ? Snap::Beat : snap == "bar" ? Snap::Bar : Snap::Off;  // missing or unknown: off
     }
 
     const json empty = json::array();
@@ -284,6 +335,7 @@ Show parse(const json& root) {
             if (!at) fail(mw + ".s", "missing");
             f.markers.push_back({number(*at, mw + ".s"), getStr(markers[m], "label", mw)});
         }
+        f.beats = beatGridFrom(find(files[i], "beats"));
         // A hand-edited file may list them in any order; everything else relies on time order.
         std::stable_sort(f.markers.begin(), f.markers.end(), [](const Marker& a, const Marker& b) { return a.seconds < b.seconds; });
         // Duplicate ids would make Sound::file ambiguous.
@@ -342,6 +394,11 @@ std::string toJson(const Show& show) {
             for (const Marker& m : f.markers) ms.push_back({{"s", m.seconds}, {"label", m.label}});
             j["markers"] = std::move(ms);
         }
+        if (f.beats) {
+            json h = json::array();
+            for (const HandBar& b : f.beats->handBars) h.push_back(json::array({b.at, b.beatsPerBar}));
+            j["beats"] = {{"b", timesJson(f.beats->beats)}, {"d", timesJson(f.beats->modelDownbeats)}, {"h", h}};
+        }
         files.push_back(std::move(j));
     }
     for (const Step& s : show.steps) steps.push_back(toJsonValue(s));
@@ -359,7 +416,8 @@ std::string toJson(const Show& show) {
                             {"artnetTarget", s.artnetTarget}, {"ontimeHost", s.ontimeHost},
                             {"ontimePort", s.ontimePort}, {"ontimeEnabled", s.ontimeEnabled},
                             {"ontimeFollowTransport", s.ontimeFollowTransport}, {"newStepLevelDb", s.newStepLevelDb},
-                            {"padRows", s.padRows}, {"padCols", s.padCols}}},
+                            {"padRows", s.padRows}, {"padCols", s.padCols},
+                            {"snap", snapName(s.snap)}}},
               {"files", files}, {"steps", steps}, {"pads", pads}, {"lastStepId", show.lastStepId}};
     return root.dump(2);
 }

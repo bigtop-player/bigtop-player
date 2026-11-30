@@ -67,6 +67,7 @@ void Engine::drainCommands() noexcept {
         else if (const auto* pa = std::get_if<PauseCommand>(&command)) pause(pa->paused);
         else if (const auto* kt = std::get_if<KeepTrimCommand>(&command)) keepTrim(kt->key);
         else if (const auto* lc = std::get_if<LoopCommand>(&command)) setLoop(*lc);
+        else if (const auto* ep = std::get_if<EndPointCommand>(&command)) setEndPoint(*ep);
     }
 }
 
@@ -257,6 +258,60 @@ void Engine::setLoop(const LoopCommand& c) noexcept {
     }
 }
 
+void Engine::setEndPoint(const EndPointCommand& c) noexcept {
+    if (c.key == 0) return;  // would match retired voices
+    bool wrap = false;
+    int64_t wrapTo = 0;
+    for (Voice& v : voices_) {
+        if (!v.source || v.key != c.key) continue;
+        const int64_t length = v.source->lengthFrames();
+        const int64_t newEnd = std::clamp(c.endFrame, v.startFrame + 1, std::max(length, v.startFrame + 1));
+        const int64_t newSeam = std::min(v.seamFrames, (newEnd - v.startFrame) / 2);
+        // A looping playhead inside the new seam (or past the end) jumps to the start by a seek. The
+        // seek's crossfade keeps the jump click-free, and the voice is left untouched until then so the
+        // fading old copy does not start a seam mix of its own.
+        if (v.loop && v.position >= newEnd - (v.seam != LoopSeam::Cut ? newSeam : 0)) { wrap = true; wrapTo = v.startFrame; continue; }
+        v.endFrame = newEnd;
+        v.seamFrames = newSeam;
+        if (v.loop) {
+            // A dip already under way comes back up (as in setLoop); the playhead is before the new
+            // seam here (inside it took the seek above), so renderVoice starts the next dip when it gets there.
+            if (v.seamDown || v.seamGain.target() < 1.0f) {
+                v.seamGain.fadeTo(1.0f, declickFrames());
+                v.seamDown = false;
+            }
+            continue;
+        }
+        v.declickEnd = v.endFrame < length;
+        const int64_t rampAt = std::max(v.endFrame - declickFrames(), v.startFrame);
+        if (v.declickEnd && v.position >= rampAt) {
+            // Inside or past the new ramp: leave over the declick from here (never past the file).
+            v.endFrame = std::max(v.endFrame, std::min(v.position + declickFrames(), length));
+            v.declick.fadeTo(0.0f, std::max<int64_t>(v.endFrame - v.position, 1));
+            v.endRampStarted = true;
+        } else if (v.endRampStarted) {
+            v.declick.fadeTo(1.0f, declickFrames());  // the end moved away: come back up
+            v.endRampStarted = false;
+        }
+    }
+    if (!wrap) return;
+    const uint32_t droppedBefore = droppedStarts_;
+    seek(c.key, wrapTo);
+    if (droppedStarts_ == droppedBefore) { setEndPoint(c); return; }  // the copy now at the start takes the end
+    // No free voice for the crossfade: never leave the sound past its end. It plays out over the
+    // declick from here, as a sound whose end point passed does.
+    for (Voice& v : voices_) {
+        if (!v.source || v.key != c.key) continue;
+        v.loop = false;
+        v.seam = LoopSeam::Cut;
+        v.seamFrames = 0;
+        v.declickEnd = true;
+        v.endFrame = std::min(v.position + declickFrames(), v.source->lengthFrames());
+        v.declick.fadeTo(0.0f, std::max<int64_t>(v.endFrame - v.position, 1));
+        v.endRampStarted = true;
+    }
+}
+
 void Engine::keepTrim(VoiceKey key) noexcept {
     if (key == 0) return;  // would match retired voices
     for (Voice& v : voices_) {
@@ -432,7 +487,8 @@ void Engine::renderVoice(Voice& v, float* left, float* right, const float* pause
                 v.seamDown = true;
             }
         }
-        const int n = static_cast<int>(std::min<int64_t>(frames - i, upTo - v.position));
+        // Never negative, even if a position ever lies past the end: zero frames falls through to the end handling below.
+        const int n = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(frames - i, upTo - v.position)));
         v.source->read(v.position, srcL, srcR, n);
         // The next pass's start comes from the head in RAM (the seam is at most 4 s, the head 5 s).
         const bool crossfade = v.seam == LoopSeam::Crossfade && v.seamFrames > 0 && v.position >= seamAt;

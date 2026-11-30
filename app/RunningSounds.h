@@ -66,6 +66,17 @@ static_assert(splitTime(48000).seconds == 1 && splitTime(48001).seconds == 2);
 static_assert(splitTime(48000 * 84).minutes == 1 && splitTime(48000 * 84).seconds == 24);
 static_assert(splitTime(48000 * 3600).minutes == 60);
 
+/// @brief The columns of the bar lines on a position bar.
+/// @param bars Bar start times in seconds, ascending (downbeats()).
+/// @param start First second of the bar's range.
+/// @param end End of the range; at or before @p start gives no lines.
+/// @param width Bar width in px; 0 or less gives no lines.
+/// @param minGapPx A line closer than this to the last one kept is left out, so a dense grid
+///        thins out instead of hatching over the waveform; 1 only merges lines on one column.
+/// @return One column per bar start inside [start, end), linear in time, rounded, each at least
+///         @p minGapPx right of the one before.
+std::vector<int> barLineXs(const std::vector<double>& bars, double start, double end, int width, int minGapPx = 1);
+
 /// @brief Formats a position as m:ss for the running-sounds rows.
 /// @param frames Frames at 48 kHz (io::kEngineSampleRate); negative shows as 0:00.
 /// @return Whole minutes, then seconds rounded down, e.g. "3:07"; minutes are

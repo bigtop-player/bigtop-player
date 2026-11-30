@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -38,6 +39,7 @@
 #include "bigtop/io/ShowFolder.h"
 #include "bigtop/io/StreamingSource.h"
 #include "bigtop/io/Waveform.h"
+#include "BeatQueue.h"
 #include "Mode.h"
 #include "UiClock.h"
 
@@ -136,6 +138,9 @@ public:
         std::function<void(bool)> keepAwake;  ///< @brief Called instead of setKeepAwake() (tests record it; an Offline session never touches the machine's power state).
         std::function<std::vector<FileState>(const std::vector<juce::File>&)> checkFiles;  ///< @brief Set: called instead of statFiles() on the check thread (tests hold it to act as a slow disk).
         std::vector<juce::String> midiDevices;  ///< @brief The MIDI inputs reported as connected; an Offline session opens none (tests feed presses through midiPressed()).
+        /// @brief Finds the beats of one show FLAC, stopping when the flag turns true; called on the beat thread.
+        using Analyse = std::function<io::AnalysisResult(const juce::File& flac, const std::atomic<bool>& cancel)>;
+        Analyse analyse;  ///< @brief Set: run instead of the helper, and beat detection counts as available; unset in an Offline session: no helper.
     };
 
     /// @brief Opens the audio device and starts the disk-read thread; no show yet.
@@ -342,6 +347,42 @@ public:
     /// @brief The ffmpeg path from the app settings.
     /// @return The path, or "" for PATH.
     juce::String ffmpegPath() const { return settings_.ffmpegPath(); }
+
+    /// @brief Whether this build can find beats: the helper and its model are there.
+    /// @return True when they are (an Offline session: when Offline::analyse is set).
+    bool beatsAvailable() const noexcept { return beatsAvailable_; }
+
+    /// @brief Switches beat detection on or off and stores it in the app settings.
+    /// @param on False stops a running analysis at once (within 1 s) and starts none; true
+    ///        analyses the files without a grid again, in Edit mode.
+    /// @note Message thread.
+    void setBeatDetection(bool on);
+
+    /// @brief Where a file's beat analysis stands, for the editor.
+    /// @param file AudioFile::id.
+    /// @return Off or Unavailable first (Settings, the build); then Done or NoneFound for a file with
+    ///         a grid; else the queue's word: Analysing, Failed or Waiting.
+    BeatState beatState(FileId file) const;
+
+    /// @brief A file's beat grid for drawing.
+    /// @param file AudioFile::id.
+    /// @return The grid, or null while beat detection is off, no show is open or the file has none.
+    ///         Valid until the next show edit.
+    const BeatGrid* beatGrid(FileId file) const;
+
+    /// @brief A time moved to the show's snap setting on a file's beat grid.
+    /// @param file AudioFile::id.
+    /// @param seconds The time a handle was dropped at, a value typed or a seek released at.
+    /// @return The snapped time; @p seconds itself while snap is Off, beat detection is off, the file has no
+    ///         grid or the time lies in a gap (see snapped()).
+    double snapTime(FileId file, double seconds) const;
+
+    /// @brief Applies a correction of a file's beat grid (an Edit-mode change, committed like a marker edit).
+    /// @param file AudioFile::id.
+    /// @param request What to do; AnalyseAgain drops the grid and its bar changes and queues the file.
+    /// @return True when the show changed; false outside Edit mode, for a file without a grid (AnalyseAgain excepted: it queues the file) or no show.
+    /// @note Message thread.
+    bool applyBeatEdit(FileId file, const BeatEditRequest& request);
 
     /// @brief Adds dropped files as steps (Edit mode only).
     /// @param paths Full paths of the dropped files, in drop order.
@@ -562,7 +603,12 @@ private:
     void convert(const juce::File& source, FileId file, const juce::File& target, const std::string& keepAs,
                  bool replaceTarget = false);
     void keepOnly(const juce::File& source, const std::string& keepAs);
-    void converted(FileId file, const io::ImportResult& result);
+    // oldFrames: the file's length as the provider had it before the conversion (0 = unknown);
+    // newFrames: the converted file's length.
+    void converted(FileId file, const io::ImportResult& result, int64_t oldFrames = 0, int64_t newFrames = 0);
+    void queueBeats(const AudioFile& file);
+    void updateBeatQueue();
+    void beatsAnalysed(FileId file, const io::AnalysisResult& result);
     void readPeaksOf(const AudioFile& file);
 
     io::AppSettings& settings_;
@@ -656,6 +702,14 @@ private:
     std::shared_ptr<std::atomic<bool>> peaksCancel_ = std::make_shared<std::atomic<bool>>(false);
     // Set when the session closes or the show changes: a running import (ffmpeg too) stops at once.
     std::shared_ptr<std::atomic<bool>> importCancel_ = std::make_shared<std::atomic<bool>>(false);
+    bool beatsAvailable_ = false;
+    // FLAC path per queued file, read by the beat thread: a file's path never changes in a show.
+    struct BeatPaths {
+        std::mutex mutex;
+        std::map<FileId, juce::File> files;
+    };
+    std::shared_ptr<BeatPaths> beatPaths_ = std::make_shared<BeatPaths>();
+    std::unique_ptr<BeatQueue> beats_;  // reset first in ~ShowSession: its thread may still run
     // Last members: destroyed first, but ~ShowSession already joined them.
     // Hashing has its own thread so a drop's steps appear within seconds even
     // while earlier conversions run.

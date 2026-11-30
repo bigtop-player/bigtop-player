@@ -31,11 +31,31 @@ Press **Edit** on a row. While the editor is open it follows the selection: tap 
 
 ## The waveform and markers
 
-Above Start and End the editor shows the file's waveform, the part that plays in blue. While the step plays, a white line shows where it is. Drag the green start handle or the red end handle to set them by eye; the fields follow, with the same checks as typing. **+** and **−** (or a pinch, or Ctrl and the mouse wheel) zoom in down to one second across; drag the waveform to scroll. The pad editor has the same waveform for a pad's range.
+Above Start and End the editor shows the file's waveform, the part that plays in blue. While the step plays, a white line shows where it is. Drag the green start handle or the red end handle to set them by eye; the fields follow, with the same checks as typing. **+** and **−** (or a pinch, or Ctrl and the mouse wheel) zoom in down to one second across; drag the waveform to scroll (on a zoomed-in view a drag scrolls and a tap seeks). While the step plays, a tap on the waveform (away from the handles and the marker strip) jumps the sound there on release, with the same snap and no click as the running row's position bar. The pad editor has the same waveform for a pad's range, but a tap there does not seek.
+
+Marker labels never overlap: in the editor a label may take two lines, in the running rows a label that has no room is left out.
 
 **Add marker** puts a marker in the middle of the view. Drag it along the strip at the bottom of the waveform to move it; tap it to rename or delete it. Markers belong to the file, so every step and pad that plays it shows them, also in the running rows during the show. Markers are Edit-mode only.
 
 **Import markers (CSV)...** reads markers from a Reaper region/marker export or from an earlier Onyx export (below) onto the step's file. A marker after a region counts from that region's start, so one song of a DAW project lands on the step that plays it. Markers already there are not added twice.
+
+## The beat grid
+
+With **Beat detection** on (Settings, General; on by default), a file is analysed once in Edit mode: one file at a time, in a separate helper program next to the app (`bigtop-analyze`, ONNX Runtime with the Beat This! model, MIT licence), so the show process never runs it. The editor waveform shows the beats as ticks and the bars as lines, and the running rows show the bar lines. A status line in the waveform says what is going on: "Analysing beats...", "Beats not analysed yet", "No beats found", "Beat analysis failed" (with an **Analyse again** button) or "Beat detection is off". Importing a file again whose length changed analyses it again. Settings says "not available in this build" when the helper is missing.
+
+![The step editor with the beat grid](../images/step-editor.png)
+
+Fix a wrong grid by right-click on a beat (a long press on a touch screen):
+
+- **Bar starts here** makes that beat the first of a bar.
+- **Bars of n beats from here** (2 to 7) sets the bar length from that beat on: for 3/4 songs and meter changes.
+- **Clear beats to the next bar** removes the beats of a free-time passage.
+- **Undo bar changes** goes back to the analysed bars.
+- **Analyse again** asks first and drops your bar changes.
+
+The bar starts come from the music: a song with a kick on beat 1 works well, but a plain metronome click track (accented clicks only) gets poor bar starts. Fix those by hand with "Bar starts here". Odd meters (5/4, 7/8) are often wrong too, and the detected bar start can drift: right-click the first real bar start and choose "Bars of n beats from here" with the right number, which sets every bar after it to the end of the song (or to the next bar you set by hand).
+
+**Snap** (Show settings: Off, Beat or Bar; Off by default) moves a dropped start or end handle, a typed start or end, and a seek in a running row or the editor waveform to the nearest beat or bar line. It never moves a stored point, does not snap across a pause of more than 2 s between beats, and a drop that snaps onto the other handle is refused with the usual "Start must be before End".
 
 ## Markers for the lighting desk (Onyx)
 
@@ -63,6 +83,6 @@ ffmpeg is only used while a file imports; the show plays from the converted FLAC
 
 ## Show settings and pads
 
-**Show settings** (Edit mode) holds the default fade time, the level for new steps (-6 dB), "Pause in Show mode" (off by default: Show mode then has no Pause), the Art-Net target and adapter, the timecode frame rate, the pad grid size (rows by columns, up to 24 pads) and Ontime (see [Timecode and Art-Net](Timecode-and-Art-Net.md#ontime)). **Show check**, next to Close, lists every problem the show has now (missing or changed files, failed or unfinished imports, the audio device, Art-Net, Ontime), or says All clear. In Edit mode, drop a file on a pad to assign it, or drag a step by its grab handle onto a pad: the pad takes the step's sound, name, start and end (its own level stays), with no new import; turn on "Edit pads" to open a pad's editor (name, level, trim, and start and end points) instead of firing it. Start and end work like a step's: the pad plays only that part of the file (an empty End plays to the file's end); they are set in Edit mode and apply from the next tap. Dropping a new file on a pad clears them: a new sound plays whole. The editor also works while the pad plays: a new name changes only the label, a new level or trim moves the running sound there over 10 ms (no click), and Clear pad fades the sound out exactly as a second tap would, then the pad is empty.
+**Show settings** (Edit mode) holds the default fade time, the level for new steps (-6 dB), "Pause in Show mode" (off by default: Show mode then has no Pause), the Art-Net target and adapter, the timecode frame rate, snap to beat or bar (Off, Beat, Bar), the pad grid size (rows by columns, up to 24 pads) and Ontime (see [Timecode and Art-Net](Timecode-and-Art-Net.md#ontime)). **Show check**, next to Close, lists every problem the show has now (missing or changed files, failed or unfinished imports, the audio device, Art-Net, Ontime), or says All clear. In Edit mode, drop a file on a pad to assign it, or drag a step by its grab handle onto a pad: the pad takes the step's sound, name, start and end (its own level stays), with no new import; turn on "Edit pads" to open a pad's editor (name, level, trim, and start and end points) instead of firing it. Start and end work like a step's: the pad plays only that part of the file (an empty End plays to the file's end); they are set in Edit mode and apply from the next tap. Dropping a new file on a pad clears them: a new sound plays whole. The editor also works while the pad plays: a new name changes only the label, a new level or trim moves the running sound there over 10 ms (no click), and Clear pad fades the sound out exactly as a second tap would, then the pad is empty.
 
 ![Show settings](../images/show-settings.png)

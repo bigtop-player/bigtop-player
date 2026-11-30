@@ -101,6 +101,14 @@ void AppSettings::setLanguage(const juce::String& code) {
     store(*root);
 }
 
+bool AppSettings::beatDetection() const { return load()->getBoolAttribute("beatDetection", true); }
+
+void AppSettings::setBeatDetection(bool on) {
+    auto root = load();
+    root->setAttribute("beatDetection", on);
+    store(*root);
+}
+
 MidiMap AppSettings::midiMap() const {
     const auto root = load();
     return MidiMap::fromXml(root->getChildByName(kMidiTag));

@@ -2,7 +2,7 @@
 
 ## Install
 
-Nothing is installed. Download the Windows ZIP from the [Releases page](https://github.com/bigtop-player/bigtop-player/releases), unzip it anywhere and start `Bigtop Player.exe`. Your shows and settings are not in the ZIP; they stay where they are.
+Nothing is installed. Download the Windows ZIP from the [Releases page](https://github.com/bigtop-player/bigtop-player/releases), unzip it anywhere and start `Bigtop Player.exe`; keep the folder `beat-detection` next to it, as in the ZIP. Your shows and settings are not in the ZIP; they stay where they are.
 
 ## Make a show
 

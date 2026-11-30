@@ -248,7 +248,9 @@ public:
     /// @param width Main component width in px.
     /// @param height Main component height in px.
     /// @param soundSeconds Length of each generated sound file (writeShow()).
-    explicit TestApp(const Show& show, int width = 1366, int height = 768, double soundSeconds = 8.0);
+    /// @param analyse Stands in for the beat detection helper (ShowSession::Offline::analyse); unset = no helper.
+    explicit TestApp(const Show& show, int width = 1366, int height = 768, double soundSeconds = 8.0,
+                     ShowSession::Offline::Analyse analyse = {});
 
     /// @brief Destroys the main component before the rest.
     ~TestApp();

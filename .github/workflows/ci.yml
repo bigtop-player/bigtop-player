@@ -34,15 +34,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      # The fetched dependency sources (JUCE, Catch2, json, r8brain) come from the cache, so
+      # The fetched dependency sources (JUCE, Catch2, json, r8brain, ONNX Runtime) come from the cache, so
       # configure skips the clones. A changed GIT_TAG still clones that dependency afresh.
       - uses: actions/cache@v4
         with:
           path: |
             build/_deps/*-src
             build/_deps/*-subbuild
+            build/_deps/onnxruntime
           # The generator is part of the key: a cached sub-build only works with the one that made it.
-          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
           restore-keys: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-
       # On Windows, Ninja runs MSVC instead of the Visual Studio generator: only Ninja lets a
       # compiler cache sit in front of cl.exe. The developer environment puts cl on PATH.
@@ -74,7 +75,7 @@ jobs:
         run: echo "BIGTOP_COMPILER_LAUNCHER=$LAUNCHER" >> "$GITHUB_ENV"
         env:
           LAUNCHER: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DBIGTOP_BUILD_BEAT_MODEL=OFF
       - run: cmake --build build --config Debug
       - run: ctest --test-dir build -C Debug --output-on-failure
 
@@ -85,15 +86,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      # The fetched dependency sources (JUCE, Catch2, json, r8brain) come from the cache, so
+      # The fetched dependency sources (JUCE, Catch2, json, r8brain, ONNX Runtime) come from the cache, so
       # configure skips the clones. A changed GIT_TAG still clones that dependency afresh.
       - uses: actions/cache@v4
         with:
           path: |
             build/_deps/*-src
             build/_deps/*-subbuild
+            build/_deps/onnxruntime
           # The generator is part of the key: a cached sub-build only works with the one that made it.
-          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
           restore-keys: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-
       - *msvc-env
       - *ninja
@@ -104,7 +106,44 @@ jobs:
       # fontconfig. juce_core's rt/dl/pthread come with libc; no X11/curl needed.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBIGTOP_BUILD_IO=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+      # The beat model, for the helper's model test and the app zip. It is built here in a cached
+      # step, so the configure lines pass BIGTOP_BUILD_BEAT_MODEL=OFF. The venv and CPJKU's checkpoint
+      # come from the cache, keyed by their pins, so a normal run downloads nothing from CPJKU.
+      # The script checks the model's accuracy and fails the job if it misses.
+      - &model-python
+        if: runner.os == 'Linux' || github.job == 'app'
+        id: model-python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # Restore here, save after the build and only on main, so pull requests cannot fill the
+      # repository's cache limit with venvs (about 1 GB each).
+      - &model-cache
+        if: runner.os == 'Linux' || github.job == 'app'
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .beat-model-venv
+            build/beat-model/beat_this-final0.ckpt
+          key: beat-model-${{ runner.os }}-${{ steps.model-python.outputs.python-version }}-${{ hashFiles('tools/beat-model-requirements.txt', 'tools/build-beat-model.py') }}
+      - &model-build
+        if: runner.os == 'Linux' || github.job == 'app'
+        shell: bash
+        run: |
+          [ -d .beat-model-venv ] || python -m venv .beat-model-venv
+          bin=.beat-model-venv/bin; [ -d "$bin" ] || bin=.beat-model-venv/Scripts
+          "$bin/python" -m pip install --require-hashes -r tools/beat-model-requirements.txt
+          "$bin/python" tools/build-beat-model.py
+      - &model-save
+        if: (runner.os == 'Linux' || github.job == 'app') && github.ref == 'refs/heads/main' && steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .beat-model-venv
+            build/beat-model/beat_this-final0.ckpt
+          key: ${{ steps.model-cache.outputs.cache-primary-key }}
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBIGTOP_BUILD_IO=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DBIGTOP_BUILD_BEAT_MODEL=OFF
       - run: cmake --build build --config Debug
       - run: ctest --test-dir build -C Debug --output-on-failure
 
@@ -130,7 +169,8 @@ jobs:
       # The runner's high mmap randomisation makes TSan abort at startup
       # ("unexpected memory mapping"); 28 bits is what TSan supports.
       - run: sudo sysctl vm.mmap_rnd_bits=28
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBIGTOP_TSAN=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+      # Only core is checked here; the helper and ONNX Runtime are not instrumented.
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBIGTOP_TSAN=ON -DBIGTOP_BUILD_ANALYZER=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
       - run: cmake --build build --target bigtop_core_tests
       # Any race report makes the run exit non-zero, failing the job.
       - run: ./build/core/bigtop_core_tests
@@ -139,29 +179,35 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
-      # The fetched dependency sources (JUCE, Catch2, json, r8brain) come from the cache, so
+      # The fetched dependency sources (JUCE, Catch2, json, r8brain, ONNX Runtime) come from the cache, so
       # configure skips the clones. A changed GIT_TAG still clones that dependency afresh.
       - uses: actions/cache@v4
         with:
           path: |
             build/_deps/*-src
             build/_deps/*-subbuild
+            build/_deps/onnxruntime
           # The generator is part of the key: a cached sub-build only works with the one that made it.
-          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
           restore-keys: deps-${{ github.job }}-${{ runner.os }}-${{ runner.os == 'Windows' && 'ninja' || 'make' }}-
       - *msvc-env
       - *ninja
       - *compiler-cache
       - *compiler-launcher
+      - *model-python
+      - *model-cache
+      - *model-build
+      - *model-save
       # A release-candidate tag (v0.2.0-rc1) puts its suffix into the version the app reports.
       - shell: bash
         run: |
           suffix=""
           case "$GITHUB_REF" in refs/tags/v*-*) suffix="-${GITHUB_REF#refs/tags/v*-}" ;; esac
-          cmake -B build -DBIGTOP_BUILD_APP=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DBIGTOP_VERSION_SUFFIX="$suffix"
+          cmake -B build -DBIGTOP_BUILD_APP=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DBIGTOP_BUILD_BEAT_MODEL=OFF -DBIGTOP_VERSION_SUFFIX="$suffix"
       - run: cmake --build build --config Debug
       # The windowless GUI tests (app/tests); no window, audio device or packet. A CRT assert ends the exe with code 3, never a dialog.
-      - run: ctest --test-dir build -C Debug -R "^app:" --output-on-failure
+      # Plus the helper's tests, here with the model, so the model test also runs on Windows.
+      - run: ctest --test-dir build -C Debug -R "^(app|analyze):" --output-on-failure
       # The shipped exe is Release; its warnings and optimiser-only errors show only here.
       - run: cmake --build build --config Release --target bigtop_app
       # The docs screenshots must still render (exit code only; the PNGs are not compared). No audio device is used.
@@ -179,16 +225,37 @@ jobs:
           $deps = & $dumpbin.FullName /dependents "build/app/bigtop_app_artefacts/Release/Bigtop Player.exe"
           $deps
           if ($deps -match '(?i)vcruntime|msvcp') { throw 'exe depends on the VC runtime DLLs' }
+      # The helper as shipped (Release, in beat-detection/ next to the app) analyses a short
+      # silent file: catches a missing DLL or a VC runtime too old for onnxruntime.dll. The runner
+      # has a VC runtime installed, so the run alone would pass without the app-local copy: check
+      # that the four DLLs are there too.
+      - name: Check the helper runs next to the app
+        shell: pwsh
+        run: |
+          $helper = "build/app/bigtop_app_artefacts/Release/beat-detection"
+          foreach ($f in "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            if (-not (Test-Path "$helper/$f")) { throw "$f is missing from $helper" }
+          }
+          $samples = "$env:RUNNER_TEMP/silence.f32"
+          [IO.File]::WriteAllBytes($samples, (New-Object byte[] 17640))
+          & "$helper/bigtop-analyze.exe" $samples
+          if ($LASTEXITCODE -ne 0) { throw "bigtop-analyze failed with exit code $LASTEXITCODE" }
       # Only main and release tags publish a download; other branches stop after the build.
-      # The zip holds the exe only; its .pdb travels in a separate symbols zip, so a crash
-      # dump from a show laptop can be read later.
+      # The zip holds the exe, the folder beat-detection with the helper, its runtime (ONNX
+      # Runtime and the VC runtime onnxruntime.dll needs; the app exe itself needs none) and the
+      # model, and the notices; the app's .pdb travels in a separate symbols zip, so a crash dump
+      # from a show system can be read later.
       - name: Collect the Windows app
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path dist | Out-Null
+          New-Item -ItemType Directory -Path dist/beat-detection | Out-Null
           Copy-Item "build/app/bigtop_app_artefacts/Release/Bigtop Player.exe" dist -ErrorAction Stop
           Copy-Item "build/app/bigtop_app_artefacts/Release/Bigtop Player.pdb" dist -ErrorAction Stop
+          foreach ($f in "bigtop-analyze.exe", "onnxruntime.dll", "beat-this.onnx", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "build/app/bigtop_app_artefacts/Release/beat-detection/$f" dist/beat-detection -ErrorAction Stop
+          }
+          Copy-Item THIRD-PARTY-NOTICES.txt dist -ErrorAction Stop
           "SHORT_SHA=$($env:GITHUB_SHA.Substring(0, 7))" >> $env:GITHUB_ENV
       # upload-artifact serves the folder as one zip download.
       - uses: actions/upload-artifact@v4
@@ -231,7 +298,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip="BigtopPlayer-windows-${GITHUB_REF_NAME}.zip"
-          (cd dist && zip -q "../$zip" "Bigtop Player.exe")
+          (cd dist && zip -q -r "../$zip" "Bigtop Player.exe" beat-detection THIRD-PARTY-NOTICES.txt)
           symbols="BigtopPlayer-windows-${GITHUB_REF_NAME}-symbols.zip"
           (cd dist && zip -q "../$symbols" "Bigtop Player.pdb")
           # A tag with a "-" (v0.2.0-rc1) is a release candidate: a prerelease, so "latest" stays the last final release.
